@@ -1,0 +1,36 @@
+services:
+  superradar:
+    image: superradar:0.1.1
+    restart: unless-stopped
+    ports:
+      - "${RADAR_BIND:-127.0.0.1}:${RADAR_PORT:-8787}:8787"
+    environment:
+      RADAR_AUTH_ENABLED: "${RADAR_AUTH_ENABLED:-0}"
+      RADAR_USERNAME: "${RADAR_USERNAME:-radar}"
+      RADAR_PASSWORD: "${RADAR_PASSWORD:-}"
+      RADAR_SECURE_COOKIE: "${RADAR_SECURE_COOKIE:-0}"
+      RADAR_REDDIT_CLIENT_ID: "${RADAR_REDDIT_CLIENT_ID:-}"
+      RADAR_REDDIT_CLIENT_SECRET: "${RADAR_REDDIT_CLIENT_SECRET:-}"
+      RADAR_REDDIT_USER_AGENT: "${RADAR_REDDIT_USER_AGENT:-}"
+      RADAR_REDDIT_COMMUNITIES: "${RADAR_REDDIT_COMMUNITIES:-}"
+    volumes:
+      - radar-data:/app/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    cpu_shares: 256
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/healthz', timeout=3).close()"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+volumes:
+  radar-data:
