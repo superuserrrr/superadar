@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+from advisories import ADVISORY_MAX_AGE, ADVISORY_SOURCES, security_notices
 from feeds import fetch_all
 from market import scan_market
 
@@ -26,19 +27,17 @@ SOURCES = {source["id"]: source for source in json.loads((ROOT / "config/sources
 TOPICS = PROFILE["topics"]
 DAY = 86400
 TRANSLATED_BODY_LIMIT = 3500
+SCAN_RETRY_SECONDS = 15 * 60
 REACTIONS = {"more": 8, "less": -8, "quality": -12, "saved": 4, "read": 1}
 STOPWORDS = set(("para sobre como esta este estas estos desde entre puede nuevo nueva nuevos nuevas "
                  "todo todos ahora tras cada sido the with that this from what which their your "
                  "have more will first has and are not por del con los las una sus más han puede "
                  "pueden datos informa importante a al de el en la un y o by for in is of on to").split())
-LEGAL_TAX_TERMS = ("fiscalidad", "tributaria", "tributario", "tributarias", "tributarios", "irpf",
-                   "impuesto", "impuestos", "iva", "deducciones", "ley de arrendamientos",
-                   "renta de las personas físicas", "rentas", "cuota de autónomos", "retenciones")
 TOPIC_IMPACT = {
     "apple": ("automatización", "privacidad", "nueva versión", "atajos", "shortcuts"),
     "ai": ("agentes", "benchmark", "pesos abiertos", "automatización", "context window"),
     "bitcoin": ("consenso", "bitcoin core", "minería", "autocustodia", "mainnet", "custody"),
-    "tax": LEGAL_TAX_TERMS,
+    "tax": tuple(TOPICS["tax"]["legal_terms"]),
     "insurance": ("solvencia", "supervisión", "cobertura", "mediación", "dgsfp", "eiopa", "reaseguro"),
     "nuclear": ("smr", "licencia", "uranio", "nuclear safety", "operational safety"),
     "quantum": ("quantum computer", "qubits", "error correction", "criptografía poscuántica", "results"),
@@ -62,6 +61,7 @@ IMPACT_TERMS = (
     "lanzamiento", "compatible", "introduces", "resultados", "nuevas funciones",
     "entra en vigor", "implementación", "study", "research", "demuestra", "reactor",
 )
+HEADLINE_EQUIVALENTS = {"examina": "evalua", "reaseguros": "reaseguro"}
 
 
 def normalize(text):
@@ -191,7 +191,8 @@ def nuclear_milestone(tokens):
         "primer reactor", "first reactor", "primera criticidad", "first criticality", "grid connection",
         "conexión a la red", "entra en servicio", "commercial operation", "final investment decision",
         "decisión de inversión", "cierre definitivo", "abandono nuclear", "prórroga nuclear",
-        "fusión nuclear", "nuclear fusion", "reactor modular", "nuclear accident", "accidente nuclear",
+        "fusión nuclear", "nuclear fusion", "reactor modular", "reactores modulares", "nuclear accident",
+        "accidente nuclear",
     ))
 
 
@@ -232,20 +233,27 @@ def iaea_impact(title):
     return None
 
 
-def topic_matches(keywords, title, summary):
+@lru_cache(maxsize=256)
+def keyword_phrases(keyword, aliases):
+    phrases = {normalized_phrase(word) for word in (keyword, *aliases)}
+    return tuple(sorted(phrases - {""}, key=lambda phrase: (-len(phrase), phrase)))
+
+
+def topic_matches(keywords, title, summary, aliases):
     """Count distinct phrases, giving priority to evidence in the headline."""
     headline, supporting = [], []
-    seen = set()
+    seen = {}
     ordered = sorted(keywords, key=lambda keyword: len(normalized_phrase(keyword)), reverse=True)
     for text, matches in ((title, headline), (summary, supporting)):
         for keyword in ordered:
-            phrase = normalized_phrase(keyword)
-            if not phrase or phrase not in text:
+            if keyword in seen:
                 continue
-            if any(phrase in match or match in phrase for match in seen):
+            phrases = keyword_phrases(keyword, tuple(aliases.get(keyword.casefold(), ())))
+            phrase = next((phrase for phrase in phrases if phrase in text), None)
+            if not phrase or any(phrase in match or match in phrase for match in seen.values()):
                 continue
             matches.append(keyword)
-            seen.add(phrase)
+            seen[keyword] = phrase
     match = min(24, 16 + 6 * (len(headline) - 1) + 2 * len(supporting)) if headline else min(12, 4 * len(supporting))
     return match, bool(headline), headline + supporting
 
@@ -255,6 +263,14 @@ def headline_event(title, summary, topic):
                    if any(contains(title, phrase) for phrase in phrases)), None)
     if direct:
         return direct
+    if topic == "insurance" and any(contains(title, word) for word in (
+        "prima", "primas", "tarifa", "tarifas",
+    )) and any(contains(title, word) for word in (
+        "sube", "suben", "subirá", "subida", "baja", "bajan", "rebaja", "aumenta", "aumentan", "encarece",
+    )) and not any(contains(title, word) for word in (
+        "podría", "podrían", "estudia", "planea", "desmiente",
+    )):
+        return "Cambio de prima o tarifa"
     if topic == "insurance" and any(contains(title, term) for term in ("eiopa", "dgsfp")) and any(
         contains(summary, phrase) for phrase in ("ha publicado un informe", "publicó un informe",
                                                    "publicó la memoria", "publica su informe")
@@ -293,6 +309,7 @@ def rank(article, source, config, learned, now):
         "patrocinado", "sponsored", "no vas a creer", "no te lo pierdas", "grand slam",
         "te hará rico", "rentabilidad garantizada", "beneficios garantizados",
     ))
+    promotion = any(contains(title, word) for word in ("chollo", "ofertas en", "oferta del día", "cupón descuento"))
     rumor = any(contains(title, word) for word in ("rumor", "filtración", "leak", "rumour"))
     opinion = any(contains(title, word) for word in ("opinión", "editorial", "opinion"))
     topic_scores = []
@@ -300,12 +317,12 @@ def rank(article, source, config, learned, now):
         topic = config["topics"][key]
         if key == "nuclear" and not (iaea_reason or nuclear_milestone(title)):
             continue
-        if key == "tax" and source["id"].startswith("boe") and not any(
-                contains(title, word) for word in LEGAL_TAX_TERMS):
+        if key == "tax" and source.get("tax_filter") and not any(
+                contains(title, word) for word in topic["legal_terms"]):
             continue
         if any(contains(text, word) for word in topic["excluded"]):
             continue
-        match, headline, hits = topic_matches(topic["keywords"], title, summary)
+        match, headline, hits = topic_matches(topic["keywords"], title, summary, topic.get("aliases", {}))
         if focused_bitcoin and key == "bitcoin" and not hits and contains(title, "btc"):
             match, headline, hits = 16, True, ["BTC"]
         if iaea_reason and key == "nuclear":
@@ -328,6 +345,9 @@ def rank(article, source, config, learned, now):
                               + keyword_affinity * 0.6))
     official = source["official"]
     event = headline_event(title, summary, topic)
+    watching = event is not None and any(
+        contains(title, entity) for entity in config["topics"][topic].get("watchlist", ())
+    )
     impact_terms = IMPACT_TERMS + TOPIC_IMPACT[topic]
     if iaea_reason or event:
         impact = 30
@@ -345,14 +365,15 @@ def rank(article, source, config, learned, now):
     if topic in {"tax", "insurance"} and not official:
         reliability -= 10
     age = max(0, now - article["published"])
-    criteria = dict(affinity=clamp(64 + match + (config["topics"][topic]["priority"] - 50) * 0.45 + adjustment),
+    criteria = dict(affinity=clamp(64 + match + (config["topics"][topic]["priority"] - 50) * 0.45
+                                  + adjustment + (4 if watching else 0)),
                     impact=clamp(60 + impact + (12 if official else 0)),
                     reliability=clamp(reliability),
                     utility=clamp(68 + (18 if actionable else 0) + (10 if article["full_text"] else 0)),
                     community=50,
                     freshness=100 * 0.5 ** (age / (3 * DAY)))
     score = sum(criteria[key] * weight for key, weight in config["weights"].items()) / 100
-    score -= 15 * flags + 16 * rumor + 5 * opinion
+    score -= 15 * flags + 16 * rumor + 5 * opinion + 8 * promotion
     reason = iaea_reason or ("Coincide con " if headline else "El extracto menciona ") + ", ".join(hits[:3])
     if official:
         reason += " · Fuente oficial"
@@ -364,6 +385,8 @@ def rank(article, source, config, learned, now):
         reason += " · Aplicación práctica"
     if adjustment > 2:
         reason += " · Afinidad aprendida"
+    if watching:
+        reason += " · En seguimiento"
     return dict(article, source=source["id"], topic=topic, score=round(clamp(score), 1),
                 reason=reason, keywords=json.dumps(keywords),
                 discover=source["id"] not in familiar and source["discover"],
@@ -372,7 +395,8 @@ def rank(article, source, config, learned, now):
 
 @lru_cache(maxsize=2048)
 def headline_terms(title):
-    return frozenset(words(title)) - STOPWORDS
+    phrase = f" {' '.join(words(title))} ".replace(" en materia de ", " ")
+    return frozenset(HEADLINE_EQUIVALENTS.get(word, word) for word in phrase.split() if word not in STOPWORDS)
 
 
 def similar(left, right):
@@ -449,10 +473,11 @@ def select(candidates, limit, percentage):
     return [(article["id"], chosen[article["id"]]) for article in candidates if article["id"] in chosen]
 
 
-def edition_candidates(db, timestamp, config):
+def edition_candidates(db, timestamp, config, minimum_score=None):
+    minimum_score = config["threshold"] if minimum_score is None else minimum_score
     recent = db.execute("""
         SELECT a.id, a.source, a.topic, a.published, a.title, a.title_original, a.full_text,
-               a.keywords, a.score, a.reason, a.discover, a.kind, a.read_at,
+               a.keywords, a.score, a.reason, a.discover, a.kind, a.read_at, a.reaction,
                origin.summary AS summary_original, previous.article IS NOT NULL AS already_published,
                state.blocked
         FROM article a
@@ -482,7 +507,7 @@ def edition_candidates(db, timestamp, config):
             relevant = iaea_impact(title) if row["source"] == "iaea" else nuclear_milestone(title)
             if not relevant:
                 continue
-        if article["score"] >= config["threshold"]:
+        if article["score"] >= minimum_score:
             ranked.append(article)
 
     ranked.sort(key=lambda article: (-article["score"], -article["published"], article["id"]))
@@ -496,7 +521,7 @@ def edition_candidates(db, timestamp, config):
 
 def save_edition(db, timestamp, config):
     day = date_of_edition(timestamp)
-    if db.execute("SELECT 1 FROM editions WHERE day = ?", (day,)).fetchone():
+    if db.execute("SELECT 1 FROM edition_article WHERE day = ? LIMIT 1", (day,)).fetchone():
         return
     candidates = edition_candidates(db, timestamp, config)
     chosen = select(candidates, config["target_max"], config["discovery_percent"])
@@ -507,7 +532,7 @@ def save_edition(db, timestamp, config):
         UPDATE article SET topic=:topic, keywords=:keywords, score=:score, reason=:reason,
                            discover=:discover, kind=:kind WHERE id=:id
     """, (by_id[article_id] for article_id, _ in chosen))
-    db.execute("INSERT INTO editions VALUES (?, ?)", (day, timestamp))
+    db.execute("INSERT OR IGNORE INTO editions VALUES (?, ?)", (day, timestamp))
     db.executemany("INSERT INTO edition_article VALUES (?, ?, ?, ?)",
                    [(day, article_id, position, discovery)
                     for position, (article_id, discovery) in enumerate(chosen)])
@@ -541,10 +566,16 @@ def ingest(store, now):
         """, (now - config["max_age_days"] * DAY,))}
     sources = [source for source in SOURCES.values() if source["id"] not in blocked and
                (source["language"] == "es" or (source["official"] and config["foreign_official"]))]
+    notices = {source["id"]: [] for source in sources if source["id"] in ADVISORY_SOURCES}
+    for notice in config.get("security_alerts", ()):
+        if notice["source"] in notices and 0 <= now - notice["published"] <= ADVISORY_MAX_AGE:
+            notices[notice["source"]].append(notice)
     new = {}
     status = []
     for source, entries, error in fetch_all(sources):
         status.append((source["id"], now, len(entries) if not error else None, error))
+        if source["id"] in notices and not error:
+            notices[source["id"]] = security_notices(source["id"], entries, now)
         for article in entries:
             if not now - config["max_age_days"] * DAY <= article["published"] <= now:
                 continue
@@ -554,7 +585,12 @@ def ingest(store, now):
             if ranked and (article["url"] not in new or ranked["score"] > new[article["url"]]["score"]):
                 new[article["url"]] = ranked
 
-    market_alerts = scan_market(int(time.time()))
+    market_scan = int(time.time())
+    try:
+        market_alerts = scan_market(market_scan)
+    except Exception:
+        logging.exception("No se pudieron comprobar los movimientos de mercado")
+        market_alerts = None
     translated = {}
     untranslated = sorted((dict(article, id=url) for url, article in new.items()
                            if SOURCES[article["source"]]["language"] == "en" and url not in known
@@ -600,17 +636,22 @@ def ingest(store, now):
                     ON CONFLICT(article) DO UPDATE SET summary=excluded.summary
                     WHERE article_origin.summary <> excluded.summary
                 """, (record["id"], original_summary))
+        updates = {"last_scan": now, "translator_error": translator_error,
+                   "security_alerts": [notice for recent in notices.values() for notice in recent]}
+        if market_alerts is not None:
+            updates.update(market_alerts=market_alerts, market_scan=market_scan)
         db.executemany("INSERT OR REPLACE INTO settings VALUES (?, ?)",
-                       [("last_scan", json.dumps(now)), ("translator_error", json.dumps(translator_error)),
-                        ("market_alerts", json.dumps(market_alerts))])
-        cleanup(db, config, now)
+                       [(key, json.dumps(value)) for key, value in updates.items()])
 
 
 def cleanup(db, config, now):
     if not config["cleanup"]:
         return
-    db.execute("DELETE FROM article WHERE NOT saved AND published < ?",
-               (now - config["retention_days"] * DAY,))
+    day = date_of_edition(now)
+    db.execute("""
+        DELETE FROM article WHERE NOT saved AND published < ?
+        AND NOT EXISTS (SELECT 1 FROM edition_article e WHERE e.article=article.id AND e.day=?)
+    """, (now - config["retention_days"] * DAY, day))
     while True:
         pages = db.execute("PRAGMA page_count").fetchone()[0]
         free = db.execute("PRAGMA freelist_count").fetchone()[0]
@@ -618,8 +659,12 @@ def cleanup(db, config, now):
         if (pages - free) * size <= config["storage_mb"] * 1_000_000:
             break
         removed = db.execute("""
-            DELETE FROM article WHERE id IN (SELECT id FROM article WHERE NOT saved ORDER BY published, id LIMIT 100)
-        """).rowcount
+            DELETE FROM article WHERE id IN (
+                SELECT a.id FROM article a WHERE NOT a.saved
+                AND NOT EXISTS (SELECT 1 FROM edition_article e WHERE e.article=a.id AND e.day=?)
+                ORDER BY a.published, a.id LIMIT 100
+            )
+        """, (day,)).rowcount
         if not removed:
             break
     db.execute("DELETE FROM editions WHERE created < ?", (now - config["retention_days"] * DAY,))
@@ -635,6 +680,10 @@ def feedback(db, article, action, now, learning_on):
             return
     if action == "read":
         db.execute("UPDATE article SET read_at=COALESCE(read_at, ?) WHERE id=?", (now, article["id"]))
+    if action == "unreact":
+        db.execute("UPDATE article SET reaction=NULL WHERE id=?", (article["id"],))
+        db.execute("DELETE FROM learning WHERE article=? AND action IN ('more','less','quality')", (article["id"],))
+        return
     if action in {"more", "less", "quality"}:
         db.execute("UPDATE article SET reaction=? WHERE id=?", (action, article["id"]))
         db.execute("DELETE FROM learning WHERE article=? AND action IN ('more','less','quality') AND action!=?",
@@ -647,21 +696,37 @@ def feedback(db, article, action, now, learning_on):
 def scheduler(store, wakeup, stop, scans_enabled=True):
     last_edition_day = None
     next_edition_check = 0
+    retry_scan_after = 0
+    scan_requested = False
     while not stop.is_set():
+        if wakeup.is_set():
+            wakeup.clear()
+            scan_requested = True
         try:
             now = int(time.time())
             with store.connect() as db:
                 config = settings(db)
             last_scan = config.get("last_scan", 0)
-            if scans_enabled and (wakeup.is_set() or now - last_scan >= config["scan_hours"] * 3600):
-                wakeup.clear()
-                ingest(store, now)
-                next_edition_check = 0
+            scanned = False
+            scan_due = now - last_scan >= config["scan_hours"] * 3600
+            if scans_enabled and (scan_due or scan_requested) and time.monotonic() >= retry_scan_after:
+                try:
+                    ingest(store, now)
+                except Exception:
+                    retry_scan_after = time.monotonic() + SCAN_RETRY_SECONDS
+                    scan_requested = True
+                    logging.exception("Fallo en el escaneo de fuentes")
+                else:
+                    scanned = True
+                    scan_requested = False
             now = int(time.time())
             edition_day = date_of_edition(now)
-            if edition_day != last_edition_day or time.monotonic() >= next_edition_check:
+            if scanned or edition_day != last_edition_day or time.monotonic() >= next_edition_check:
                 with store.connect() as db:
-                    save_edition(db, now, settings(db))
+                    config = settings(db)
+                    save_edition(db, now, config)
+                    if scanned:
+                        cleanup(db, config, now)
                 last_edition_day = edition_day
                 next_edition_check = time.monotonic() + 300
         except Exception:

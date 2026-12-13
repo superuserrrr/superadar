@@ -14,13 +14,48 @@
   "timezone": "Europe/Madrid",
   "weights": {"affinity": 30, "impact": 25, "reliability": 20, "utility": 15, "community": 5, "freshness": 5},
   "topics": {
-    "apple": {"name": "iOS y macOS", "keywords": ["ios", "macos", "iphone", "macbook", "macbook air", "macbook pro", "mac mini", "mac studio", "imac", "mac pro", "ipad", "productividad", "utilidad", "atajos", "shortcuts", "open source", "app store", "aplicaciones", "automatización"]},
-    "ai": {"name": "Inteligencia artificial", "keywords": ["inteligencia artificial", "chatgpt", "claude", "gemini", "agente", "agents", "automatización", "openai", "ollama", "llm", "inferencia", "modelo local", "codex", "nvidia", "chips de ia"]},
-    "bitcoin": {"name": "Bitcoin", "keywords": ["bitcoin", "lightning network", "autocustodia", "minería", "wallet", "adopción institucional", "reserva estratégica", "bip", "bitcoin core", "seguridad de la red", "satoshi"]},
-    "tax": {"name": "Fiscalidad española", "keywords": ["irpf", "agencia tributaria", "fiscalidad", "deducción", "tributario", "impuesto", "renta", "alquiler", "autónomos", "criptomonedas", "cataluña", "inversiones", "retenciones", "iva"]},
-    "insurance": {"name": "Sector asegurador", "keywords": ["seguros", "aseguradora", "mediación", "corredores", "adeslas", "segurcaixa", "dgsfp", "unespa", "cobertura", "primas", "reaseguro", "mutua", "solvencia"]},
-    "nuclear": {"name": "Energía nuclear", "keywords": ["energía nuclear", "nuclear energy", "nuclear power", "uranio", "uranium", "reactor", "smr", "nuke", "nukl", "centrales nucleares", "iaea", "oiea", "small modular reactor"]},
-    "quantum": {"name": "Computación cuántica", "keywords": ["rigetti", "computación cuántica", "quantum computing", "quantum computer", "qubit", "criptografía poscuántica", "post-quantum", "qiskit", "cirq", "corrección de errores", "quantum ai"]},
-    "synology": {"name": "Synology", "keywords": ["synology", "synology photos", "synology drive", "synology calendar", "dsm", "ds224+", "container manager", "nas", "self-hosted", "diskstation", "paquetes synology"]}
+    "apple": {
+      "name": "iOS y macOS",
+      "keywords": ["ios", "macos", "iphone", "macbook", "macbook air", "macbook pro", "mac mini", "mac studio", "imac", "mac pro", "ipad", "productividad", "utilidad", "atajos", "shortcuts", "open source", "app store", "aplicaciones", "automatización"],
+      "aliases": {"iphone": ["iphones"], "macbook": ["macbooks"], "utilidad": ["utilidades"], "atajos": ["atajo"], "aplicaciones": ["aplicación"]}
+    },
+    "ai": {
+      "name": "Inteligencia artificial",
+      "keywords": ["inteligencia artificial", "chatgpt", "claude", "gemini", "agente", "agents", "automatización", "openai", "ollama", "llm", "inferencia", "modelo local", "codex", "nvidia", "chips de ia"],
+      "aliases": {"agente": ["agentes"], "agents": ["agent"], "llm": ["llms"], "modelo local": ["modelos locales", "local model", "local models"], "chips de ia": ["chip de ia"]}
+    },
+    "bitcoin": {
+      "name": "Bitcoin",
+      "keywords": ["bitcoin", "lightning network", "autocustodia", "minería", "wallet", "adopción institucional", "reserva estratégica", "bip", "bitcoin core", "seguridad de la red", "satoshi"],
+      "aliases": {"wallet": ["wallets", "monedero", "monederos"], "minería": ["mining"], "reserva estratégica": ["reservas estratégicas"]}
+    },
+    "tax": {
+      "name": "Fiscalidad española",
+      "keywords": ["irpf", "agencia tributaria", "fiscalidad", "deducción", "tributario", "impuesto", "renta", "alquiler", "autónomos", "criptomonedas", "cataluña", "inversiones", "retenciones", "iva", "autoliquidación", "calendario del contribuyente"],
+      "aliases": {"deducción": ["deducciones"], "tributario": ["tributaria", "tributarios", "tributarias", "tributación"], "impuesto": ["impuestos"], "autónomos": ["autónomo", "trabajadores por cuenta propia"], "retenciones": ["retención"], "autoliquidación": ["autoliquidaciones"]},
+      "legal_terms": ["fiscalidad", "tributaria", "tributario", "tributarias", "tributarios", "tributación", "irpf", "impuesto", "impuestos", "iva", "deducción", "deducciones", "ley de arrendamientos", "renta de las personas físicas", "rentas", "cuota de autónomos", "cuotas de autónomos", "retención", "retenciones", "autoliquidación", "autoliquidaciones", "calendario del contribuyente"]
+    },
+    "insurance": {
+      "name": "Sector asegurador",
+      "keywords": ["seguros", "aseguradora", "mediación", "corredores", "adeslas", "segurcaixa", "dgsfp", "unespa", "cobertura", "primas", "reaseguro", "mutua", "solvencia"],
+      "aliases": {"aseguradora": ["aseguradoras", "asegurador", "aseguradores"], "corredores": ["corredor"], "cobertura": ["coberturas"], "primas": ["prima"], "reaseguro": ["reaseguros"]},
+      "watchlist": ["adeslas", "segurcaixa"]
+    },
+    "nuclear": {
+      "name": "Energía nuclear",
+      "keywords": ["energía nuclear", "nuclear energy", "nuclear power", "uranio", "uranium", "reactor", "smr", "nuke", "nukl", "centrales nucleares", "iaea", "oiea", "small modular reactor"],
+      "aliases": {"reactor": ["reactores", "reactors"], "smr": ["smrs", "reactor modular", "reactores modulares"], "centrales nucleares": ["central nuclear"], "small modular reactor": ["small modular reactors"]}
+    },
+    "quantum": {
+      "name": "Computación cuántica",
+      "keywords": ["rigetti", "computación cuántica", "quantum computing", "quantum computer", "qubit", "criptografía poscuántica", "post-quantum", "qiskit", "cirq", "corrección de errores", "quantum ai"],
+      "aliases": {"qubit": ["qubits"], "quantum computer": ["quantum computers"]},
+      "watchlist": ["rigetti"]
+    },
+    "synology": {
+      "name": "Synology",
+      "keywords": ["synology", "synology photos", "synology drive", "synology calendar", "dsm", "ds224+", "container manager", "nas", "self-hosted", "diskstation", "paquetes synology"],
+      "watchlist": ["ds224+"]
+    }
   }
 }

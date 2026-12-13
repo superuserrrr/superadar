@@ -1,18 +1,25 @@
-const topicFilter = document.querySelector(".topic-filter");
-if (topicFilter) {
-  const narrowScreen = matchMedia("(max-width: 740px)");
-  const fitFilters = () => { topicFilter.open = !narrowScreen.matches; };
-  fitFilters();
-  narrowScreen.addEventListener("change", fitFilters);
-}
-
 const text = document.querySelector("[data-resume-url]");
 if (text) {
   const size = document.querySelector("#reading-size");
+  const sizeKey = "superradar-reading-size";
+  const setSize = (enlarged) => {
+    text.classList.toggle("enlarged", enlarged);
+    size.setAttribute("aria-pressed", String(enlarged));
+  };
+  try {
+    setSize(localStorage.getItem(sizeKey) === "large");
+  } catch {
+    setSize(false);
+  }
   size.hidden = false;
   size.addEventListener("click", () => {
-    const enlarged = text.classList.toggle("enlarged");
-    size.textContent = enlarged ? "Reducir texto" : "Aumentar texto";
+    const enlarged = !text.classList.contains("enlarged");
+    setSize(enlarged);
+    try {
+      localStorage.setItem(sizeKey, enlarged ? "large" : "normal");
+    } catch {
+      // The current article keeps its chosen size if local storage is unavailable.
+    }
   });
 
   const resume = document.querySelector("#resume-reading");

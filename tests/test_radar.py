@@ -2,17 +2,18 @@ import os
 import tempfile
 import time
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.request import Request
 from zoneinfo import ZoneInfo
 
 from defusedxml.common import DefusedXmlException
 
+from advisories import security_notices
 from app import create_app
 from engine import (SOURCES, Store, cleanup, date_of_edition, feedback, ingest, preferences, rank,
-                    save_edition, select, settings, similar)
+                    save_edition, scheduler, select, settings, similar)
 from feeds import PublisherRedirects, canonical_url, plain_text, read_entries
 from market import recent_change, scan_market
 
@@ -77,6 +78,27 @@ class EditorialTests(unittest.TestCase):
             self.assertGreaterEqual(regulatory["score"], config["threshold"])
             self.assertLess(routine["score"], config["threshold"])
 
+    def test_phrase_variants_and_concrete_premium_changes(self):
+        with self.store.connect() as db:
+            config, learned = settings(db), preferences(db, self.now)
+
+            def score(title, source):
+                entry = dict(published=self.now, title=title, summary="", full_text=False)
+                return rank(entry, SOURCES[source], config, learned, self.now)
+
+            rates = score("Adeslas sube las primas un 8 % en 2027", "segurosnews")
+            promotion = score("Ofertas en fundas para iPhone", "genbeta")
+            vague = score("Llegan los agentes a la oficina", "xataka-ai")
+            self.assertIn("Cambio de prima o tarifa", rates["reason"])
+            self.assertGreaterEqual(rates["score"], config["threshold"])
+            self.assertLess(promotion["score"], config["threshold"])
+            self.assertLess(vague["score"], config["threshold"])
+            self.assertEqual(score("Las aseguradoras suben la prima", "segurosnews")["topic"], "insurance")
+            self.assertEqual(score("Cuotas de autónomos para 2027", "boe")["topic"], "tax")
+            self.assertEqual(score("Se regula la deducción por alquiler de vivienda", "boe")["topic"], "tax")
+            self.assertEqual(score("Plazo de presentación de autoliquidaciones", "aeat")["topic"], "tax")
+            self.assertIsNone(score("Premios del sorteo de la lotería de Navidad", "aeat"))
+
     def test_pending_candidates_are_scored_again_before_publication(self):
         source = SOURCES["apple-news"]
         candidate = dict(url="https://example.com/security", published=self.now,
@@ -106,6 +128,13 @@ class EditorialTests(unittest.TestCase):
         self.assertFalse(similar(first, next_release))
         macos = "Apple publica la actualización de seguridad macOS 26.1 para el Mac en 2026"
         self.assertFalse(similar({"title": macos}, {"title": macos.replace("26.1", "26.2")}))
+
+    def test_similar_headlines_can_use_different_terms_for_the_same_report(self):
+        first = {"title": "EIOPA evalúa las prácticas nacionales de supervisión del reaseguro en toda Europa"}
+        revised = {"title": "Eiopa examina las prácticas nacionales de supervisión en materia de reaseguros"}
+        other = {"title": "EIOPA evalúa el crecimiento del mercado mundial de reaseguros"}
+        self.assertTrue(similar(first, revised))
+        self.assertFalse(similar(first, other))
 
     def test_selection_gives_room_to_a_distinct_topic_when_scores_are_close(self):
         candidates = [
@@ -153,6 +182,71 @@ class EditorialTests(unittest.TestCase):
         old = {"bitcoin": {"last_updated_at": self.now - 7 * 3600, "usd_24h_change": 9}}
         with patch("market.quote_json", return_value=old):
             self.assertIsNone(recent_change("BTC", self.now))
+
+    def test_market_accepts_numeric_changes_and_ignores_a_bad_quote(self):
+        now = int(datetime(2026, 12, 11, 20, tzinfo=timezone.utc).timestamp())
+        quote = {"data": {"primaryData": {"percentageChange": -6.5,
+                                         "lastTradeTimestamp": "Dec 11, 2026 3:00 PM ET"}}}
+
+        def response(url):
+            if "coingecko" in url:
+                return {"bitcoin": {"last_updated_at": now, "usd_24h_change": 6}}
+            return {"data": None} if "/AVGO/" in url else quote
+
+        with patch("market.quote_json", side_effect=response), self.assertLogs(level="WARNING"):
+            changes = {entry["symbol"]: entry["change"] for entry in scan_market(now)}
+        self.assertEqual((changes["NVDA"], changes["BTC"]), (-6.5, 6))
+        self.assertNotIn("AVGO", changes)
+
+    def test_official_security_notices_are_recent_and_scope_specific(self):
+        synology = dict(published=self.now, title="Synology-SA-26:79 DiskStation Manager",
+                        summary="A security update for DSM is now available.",
+                        url="https://www.synology.com/en-global/support/security/Synology_SA_26_79")
+        for update in (dict(published=self.now - 3 * 86400), dict(url="https://example.test/notice"),
+                       dict(title="Synology-SA-26:89 Router", summary="For Synology Router Manager.")):
+            self.assertEqual(security_notices("synology", [dict(synology, **update)], self.now), [])
+        self.assertEqual(len(security_notices("synology", [synology, synology], self.now)), 1)
+        core = dict(published=self.now, title="CVE-2026-10001 · Security advisory",
+                    summary="A fix was released in Bitcoin Core.", url="https://bitcoincore.org/en/advisory/")
+        self.assertEqual(security_notices("bitcoin-core", [core], self.now)[0]["source"], "bitcoin-core")
+        self.assertEqual(security_notices("bitcoin-core", [dict(core, summary="Under investigation.")], self.now), [])
+
+    def test_market_failure_does_not_lose_ingested_news(self):
+        entry = dict(url="https://example.com/security", published=self.now,
+                     title="Apple corrige una vulnerabilidad de macOS", summary="Una actualización de seguridad.",
+                     body="Una actualización de seguridad.", full_text=True)
+        result = [(SOURCES["apple-news"], [entry], None)]
+        with (
+            patch("engine.fetch_all", return_value=result),
+            patch("engine.scan_market", side_effect=RuntimeError),
+            self.assertLogs(level="ERROR"),
+        ):
+            ingest(self.store, self.now)
+        with self.store.connect() as db:
+            self.assertEqual(settings(db)["last_scan"], self.now)
+            self.assertEqual(db.execute("SELECT title FROM article").fetchone()[0], entry["title"])
+
+    def test_failed_scan_waits_before_retrying_and_can_publish_from_storage(self):
+        with self.store.connect() as db:
+            entry = article(db, "https://example.com/available", "Disponible en SQLite", self.now)
+        wakeup, stop = Mock(), Mock()
+        wakeup.is_set.return_value = False
+        stop.is_set.side_effect = [False, False, False, False, True]
+        deadlines = iter((0, 20, 899, 900, 920))
+        elapsed = next(deadlines)
+
+        def wait(_):
+            nonlocal elapsed
+            elapsed = next(deadlines)
+
+        wakeup.wait.side_effect = wait
+        with patch("engine.time.time", side_effect=lambda: self.now + elapsed), patch(
+                "engine.time.monotonic", side_effect=lambda: elapsed), patch(
+                "engine.ingest", side_effect=[RuntimeError, None]) as scan, self.assertLogs(level="ERROR"):
+            scheduler(self.store, wakeup, stop)
+        self.assertEqual([call.args[1] for call in scan.call_args_list], [self.now, self.now + 900])
+        with self.store.connect() as db:
+            self.assertEqual(db.execute("SELECT article FROM edition_article").fetchone()[0], entry)
 
     def test_nuclear_filters_routine_missions_and_limits_milestones(self):
         source = SOURCES["iaea"]
@@ -228,6 +322,19 @@ class EditorialTests(unittest.TestCase):
             new = article(db, "https://example.com/new", "Nuevo", self.now)
             self.assertGreater(new, old)
 
+    def test_library_over_budget_cannot_empty_todays_edition(self):
+        with self.store.connect() as db:
+            db.execute("INSERT INTO editions VALUES (?, ?)", (date_of_edition(self.now), self.now))
+            today = article(db, "https://example.com/today", "Noticia vigente", self.now)
+            save_edition(db, self.now, settings(db))
+            past = self.now - 100 * 86400
+            saved = article(db, "https://example.com/saved", "Guardado en la biblioteca", past, saved=True)
+            article(db, "https://example.com/expired", "Publicación caducada", past)
+            db.execute("UPDATE article SET body=? WHERE id=?", ("Texto " * 200_000, saved))
+            cleanup(db, dict(settings(db), storage_mb=1), self.now)
+            self.assertEqual(db.execute("SELECT article FROM edition_article").fetchone()[0], today)
+            self.assertEqual({row[0] for row in db.execute("SELECT id FROM article")}, {today, saved})
+
 
 class DefensiveChecks(unittest.TestCase):
     def test_syndicated_feed_keeps_only_configured_publisher(self):
@@ -251,7 +358,8 @@ class DefensiveChecks(unittest.TestCase):
         self.assertEqual(rows[0]["body"], "")
 
     def test_direct_access_keeps_csrf(self):
-        with tempfile.TemporaryDirectory() as location, patch.dict(os.environ, {"RADAR_AUTH_ENABLED": "0"}):
+        with tempfile.TemporaryDirectory() as location, patch.dict(os.environ):
+            os.environ.pop("RADAR_AUTH_ENABLED", None)
             app = create_app(location)
             client = app.test_client()
             with app.extensions["radar_store"].connect() as db:
@@ -266,6 +374,21 @@ class DefensiveChecks(unittest.TestCase):
             self.assertEqual(client.post(f"/leer/{entry}/saved", data={"csrf":csrf}).status_code, 303)
             self.assertIn(b"Acceso directo", client.get("/biblioteca").data)
             self.assertFalse((Path(location) / "access.txt").exists())
+
+    def test_opt_in_password_recovers_an_empty_file(self):
+        with tempfile.TemporaryDirectory() as location, patch.dict(
+                os.environ, {"RADAR_AUTH_ENABLED": "1", "RADAR_PASSWORD": ""}):
+            path = Path(location) / "access.txt"
+            path.write_text("")
+            app = create_app(location)
+            self.assertTrue(path.read_text().strip())
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            client = app.test_client()
+            client.get("/acceso")
+            with client.session_transaction() as browser:
+                csrf = browser["csrf"]
+            rejected = client.post("/acceso", data={"username": "radar", "password": "", "csrf": csrf})
+            self.assertEqual(rejected.status_code, 401)
 
     def test_today_hides_read_articles_and_preserves_history_and_library(self):
         with tempfile.TemporaryDirectory() as location, patch.dict(os.environ, {"RADAR_AUTH_ENABLED": "0"}):
@@ -301,6 +424,44 @@ class DefensiveChecks(unittest.TestCase):
             client.post(f"/leer/{pending}/read", data={"csrf": csrf})
             self.assertIn("Estás al día", client.get("/").get_data(as_text=True))
 
+    def test_reader_and_reactions_return_to_the_filtered_library(self):
+        with tempfile.TemporaryDirectory() as location, patch.dict(os.environ, {"RADAR_AUTH_ENABLED": "0"}):
+            app = create_app(location)
+            client = app.test_client()
+            with app.extensions["radar_store"].connect() as db:
+                entry = article(db, "https://example.com/saved", "Guardado de Apple", int(time.time()), saved=True)
+            query = "origen=biblioteca&tema=apple"
+            reader = client.get(f"/leer/{entry}?{query}").get_data(as_text=True)
+            self.assertIn(f'href="/biblioteca?tema=apple#publicacion-{entry}"', reader)
+            with client.session_transaction() as browser:
+                csrf = browser["csrf"]
+            response = client.post(f"/leer/{entry}/read?{query}", data={"csrf": csrf, "volver": "lista"})
+            self.assertEqual(response.location, "/biblioteca?tema=apple")
+
+    def test_near_threshold_view_can_undo_a_rating(self):
+        with tempfile.TemporaryDirectory() as location, patch.dict(os.environ, {"RADAR_AUTH_ENABLED": "0"}):
+            app = create_app(location)
+            client = app.test_client()
+            now = int(time.time())
+            store = app.extensions["radar_store"]
+            with store.connect() as db:
+                entry = article(db, "https://example.com/almost", "Cerca del umbral", now, score=78)
+                article(db, "https://example.com/below", "Lejos del umbral", now, score=51)
+            review = client.get("/ajustes/descartadas").get_data(as_text=True)
+            self.assertIn("Cerca del umbral", review)
+            self.assertNotIn("Lejos del umbral", review)
+            self.assertIn("78,0/100", review)
+            with client.session_transaction() as browser:
+                csrf = browser["csrf"]
+            for action, expected in (("more", "more"), ("unreact", None)):
+                response = client.post(f"/leer/{entry}/{action}?origen=descartadas",
+                                       data={"csrf": csrf, "volver": "lista"})
+                self.assertEqual(response.location, f"/ajustes/descartadas#publicacion-{entry}")
+                with store.connect() as db:
+                    self.assertEqual(db.execute("SELECT reaction FROM article WHERE id=?", (entry,)).fetchone()[0],
+                                     expected)
+                    self.assertEqual(preferences(db, now)[0]["apple"], 8 if expected else 0)
+
     def test_youtube_atom_description(self):
         payload = b'''<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
           <entry><title>OpenAI</title><published>2026-12-13T10:00:00Z</published>
@@ -316,6 +477,8 @@ class DefensiveChecks(unittest.TestCase):
                          "https://example.com/nota?id=8")
         self.assertIsNone(canonical_url("http://example.com/", ""))
         self.assertEqual(plain_text("<p>Útil</p><script>ignorado</script><p>Detalle</p>"), "Útil\n\nDetalle")
+        for title in ("Apple compra AT&T", "Resultados de R&D", "Preguntas en Q&A"):
+            self.assertEqual(plain_text(title), title)
         with self.assertRaises(DefusedXmlException):
             read_entries(b'<!DOCTYPE rss [<!ENTITY text "test">]><rss>&text;</rss>', "https://example.com")
         with self.assertRaises(ValueError):
@@ -323,7 +486,8 @@ class DefensiveChecks(unittest.TestCase):
                                                                 None, 302, "", {}, "https://elsewhere.test/")
 
     def test_login_csrf_validation_and_safe_rendering(self):
-        with tempfile.TemporaryDirectory() as location, patch.dict(os.environ, {"RADAR_PASSWORD": "test-auth"}):
+        with tempfile.TemporaryDirectory() as location, patch.dict(
+                os.environ, {"RADAR_AUTH_ENABLED": "1", "RADAR_PASSWORD": "test-auth"}):
             app = create_app(location)
             app.testing = True
             client = app.test_client()

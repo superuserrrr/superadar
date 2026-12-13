@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import json
+import logging
 from math import isfinite
 import re
 from urllib.request import Request
@@ -38,7 +39,10 @@ def recent_change(symbol, now):
     date = datetime.strptime(stamp.group(), "%b %d, %Y").date()
     if not 0 <= (datetime.fromtimestamp(now, MARKET_ZONE).date() - date).days <= 4:
         return None
-    return (float(data["percentageChange"].strip("%")), "Frente al cierre anterior",
+    change = data["percentageChange"]
+    if isinstance(change, str):
+        change = change.strip().removesuffix("%")
+    return (float(change), "Frente al cierre anterior",
             date.strftime("%d/%m/%Y"), "Nasdaq")
 
 
@@ -50,7 +54,8 @@ def scan_market(now):
                 change, period, updated, provider = quote
                 if isfinite(change) and abs(change) >= MOVE_THRESHOLD:
                     return dict(symbol=symbol, change=change, period=period, updated=updated, provider=provider)
-        except (OSError, ValueError, TypeError, KeyError, OverflowError):
+        except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:
+            logging.warning("Cotización de %s no disponible (%s)", symbol, type(error).__name__)
             return None
         return None
 

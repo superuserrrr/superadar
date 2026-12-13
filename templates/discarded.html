@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "reactions.html" import reactions with context %}
+{% block title %}Descartadas · SuperRadar{% endblock %}
+{% block main_class %}section-page{% endblock %}
+{% block content %}
+  <a class="back" href="{{ url_for('options') }}">← Ajustes</a>
+  <div class="masthead">
+    <h1>Descartadas</h1>
+    <p class="edition-meta">Umbral editorial {{ threshold }}/100</p>
+  </div>
+  <section class="news" aria-label="Noticias cerca del umbral">
+    {% for article in rows %}
+    <article class="story" id="publicacion-{{ article.id }}">
+      <div class="story-body">
+        <span class="eyebrow">{{ topics[article.topic].name }}</span>
+        <h2><a href="{{ url_for('reader', article_id=article.id, **origin) }}">{{ article.title }}</a></h2>
+        <p>{{ article.reason }}</p>
+        <div class="story-byline"><span>{{ sources.get(article.source, {}).get('name', article.source) }}</span><span>{{ ('%.1f'|format(article.score))|replace('.', ',') }}/100</span></div>
+      </div>
+      {{ reactions(article, origin, from_listing=true) }}
+    </article>
+    {% else %}
+    <div class="empty"><p>Ahora mismo no hay noticias pendientes cerca del umbral.</p></div>
+    {% endfor %}
+  </section>
+{% endblock %}

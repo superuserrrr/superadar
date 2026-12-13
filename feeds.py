@@ -59,6 +59,7 @@ class ArticleText(HTMLParser):
 def plain_text(markup):
     parser = ArticleText()
     parser.feed(markup)
+    parser.close()
     return "\n\n".join(line for line in
                        (" ".join(line.split()) for line in "".join(parser.parts).splitlines()) if line)
 

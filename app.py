@@ -6,15 +6,19 @@ import os
 import secrets
 import threading
 import time
+from collections import Counter
 from datetime import datetime
+from fcntl import LOCK_EX, flock
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from zoneinfo import ZoneInfo
 
 from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
 from waitress import serve
 
-from engine import (DAY, PROFILE, REACTIONS, SOURCES, TOPICS, Store, date_of_edition, feedback,
-                    preferences, scheduler, settings, similar)
+from advisories import ADVISORY_MAX_AGE
+from engine import (DAY, PROFILE, REACTIONS, SOURCES, TOPICS, Store, date_of_edition,
+                    edition_candidates, feedback, preferences, scheduler, settings, similar)
 
 from reddit import communities as reddit_communities, latest as reddit_latest
 
@@ -27,25 +31,62 @@ BOOLEAN_OPTIONS = ("learning", "cleanup", "foreign_official")
 SECTIONS = {"edicion", "biblioteca", "historial"}
 
 
+def reading_origin():
+    section = request.args.get("origen")
+    if section == "descartadas":
+        return {"origen": section}
+    if section not in SECTIONS:
+        return {}
+    topic = request.args.get("tema")
+    origin = {"origen": section, "tema": topic if topic in TOPICS else None}
+    if section == "edicion":
+        origin["dia"] = request.args.get("dia")
+        origin["leidas"] = "1" if request.args.get("leidas") == "1" else None
+    else:
+        origin["pagina"] = request.args.get("pagina", type=int)
+    return origin
+
+
+def return_to_listing(origin, anchor=None):
+    section = origin.get("origen", "edicion")
+    if section == "descartadas":
+        return url_for("discarded", _anchor=anchor)
+    return url_for("listing", section=section, tema=origin.get("tema"), dia=origin.get("dia"),
+                   leidas=origin.get("leidas"), pagina=origin.get("pagina"), _anchor=anchor)
+
+
 def local_password(directory):
-    configured = os.environ.get("RADAR_PASSWORD")
-    if configured:
+    configured = os.environ.get("RADAR_PASSWORD", "")
+    if configured.strip():
         return configured
     path = directory / "access.txt"
+    lock = os.open(directory, os.O_RDONLY)
     try:
-        descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError:
-        return path.read_text().strip()
-    password = secrets.token_urlsafe(24)
-    with os.fdopen(descriptor, "w") as file:
-        file.write(password + "\n")
-    return password
+        flock(lock, LOCK_EX)
+        try:
+            password = path.read_text().strip()
+        except FileNotFoundError:
+            password = ""
+        if password:
+            return password
+        password = secrets.token_urlsafe(24)
+        with NamedTemporaryFile(mode="w", dir=directory, delete=False) as temporary:
+            try:
+                temporary.write(password + "\n")
+                temporary.flush()
+                os.fsync(temporary.fileno())
+                os.replace(temporary.name, path)
+            finally:
+                Path(temporary.name).unlink(missing_ok=True)
+        return password
+    finally:
+        os.close(lock)
 
 
 def create_app(directory=None):
     data = Path(directory or os.environ.get("RADAR_DATA", DEFAULT_DATA))
     data.mkdir(mode=0o700, parents=True, exist_ok=True)
-    auth_enabled = os.environ.get("RADAR_AUTH_ENABLED", "1") != "0"
+    auth_enabled = os.environ.get("RADAR_AUTH_ENABLED", "0") != "0"
     password = local_password(data) if auth_enabled else None
     username = os.environ.get("RADAR_USERNAME", "radar")
     store = Store(data / "superradar.db")
@@ -150,6 +191,9 @@ def create_app(directory=None):
             day = request.args.get("dia", edition_day)
             current_edition = section == "edicion" and day == edition_day
             read_count = 0
+            page = 1
+            pending_counts = Counter()
+            notices = []
             days = [row[0] for row in db.execute("SELECT day FROM editions ORDER BY day DESC LIMIT 90")]
             if section == "edicion":
                 if day != edition_day and day not in days:
@@ -157,13 +201,22 @@ def create_app(directory=None):
                 query = """
                     SELECT a.*, e.discovery FROM edition_article e JOIN article a ON a.id=e.article
                     WHERE e.day=? AND (NOT EXISTS (SELECT 1 FROM source_state s WHERE s.source=a.source AND blocked))
-                    AND (?='' OR a.topic=?) ORDER BY e.position
+                    ORDER BY e.position
                 """
-                rows = db.execute(query, (day, topic, topic)).fetchall()
+                rows = db.execute(query, (day,)).fetchall()
+                if current_edition:
+                    pending_counts.update(row["topic"] for row in rows if row["read_at"] is None)
+                if topic:
+                    rows = [row for row in rows if row["topic"] == topic]
                 if current_edition:
                     read_count = sum(row["read_at"] is not None for row in rows)
                     if not include_read:
                         rows = [row for row in rows if row["read_at"] is None]
+                    if config["foreign_official"] and config.get("security_alerts"):
+                        blocked = {row[0] for row in db.execute("SELECT source FROM source_state WHERE blocked")}
+                        notices = [notice for notice in config["security_alerts"]
+                                   if notice["source"] not in blocked
+                                   and 0 <= now - notice["published"] <= ADVISORY_MAX_AGE]
                 more = False
             else:
                 clause, order = ("saved", "published") if section == "biblioteca" else ("read_at IS NOT NULL", "read_at")
@@ -173,11 +226,20 @@ def create_app(directory=None):
                     f"ORDER BY {order} DESC LIMIT 31 OFFSET ?", (topic, topic, (page - 1) * 30)).fetchall()
                 more = len(rows) > 30
                 rows = rows[:30]
-        market_alerts = config.get("market_alerts", []) if now - config.get("last_scan", 0) <= 6 * 3600 else []
+        last_market_scan = config.get("market_scan", config.get("last_scan", 0))
+        market_alerts = config.get("market_alerts", []) if now - last_market_scan <= 6 * 3600 else []
+        last_scan = config.get("last_scan", 0)
+        scan_stale = last_scan and now - last_scan > max(6, config["scan_hours"] * 2) * 3600
+        origin = {"origen": section, "tema": topic or None}
+        if section == "edicion":
+            origin.update(dia=day, leidas="1" if current_edition and include_read else None)
+        elif page > 1:
+            origin["pagina"] = page
         return render_template("listing.html", section=section, rows=rows, day=day, days=days, topic=topic,
                                current_edition=current_edition, include_read=include_read,
-                               read_count=read_count, market_alerts=market_alerts,
-                               config=config, page=page if section != "edicion" else 1, more=more)
+                               read_count=read_count, market_alerts=market_alerts, security_alerts=notices,
+                               pending_counts=pending_counts, scan_stale=scan_stale, origin=origin,
+                               config=config, page=page, more=more)
 
     @app.get("/leer/<int:article_id>")
     def reader(article_id):
@@ -193,13 +255,15 @@ def create_app(directory=None):
             """, (article_id, article["source"], article["topic"], article["published"] - 4 * DAY,
                   article["published"] + 4 * DAY))
             related = [other for other in nearby if similar(article, other)][:3]
-        return render_template("reader.html", article=article,
+        origin = reading_origin()
+        return render_template("reader.html", article=article, origin=origin,
+                               back_url=return_to_listing(origin, f"publicacion-{article_id}" if origin else None),
                                minutes=max(1, (len(article["body"].split()) + 219) // 220),
                                related=related)
 
     @app.post("/leer/<int:article_id>/<action>")
     def article_action(article_id, action):
-        if action not in {*REACTIONS, "unsave", "resume"}:
+        if action not in {*REACTIONS, "unsave", "unreact", "resume"}:
             abort(404)
         with store.connect() as db:
             article = db.execute("SELECT * FROM article WHERE id=?", (article_id,)).fetchone()
@@ -220,11 +284,15 @@ def create_app(directory=None):
                                     _anchor=f"valoracion-{article_id}"), 303)
         messages = dict(saved="Guardado en tu biblioteca.", unsave="Retirado de la biblioteca.",
                         read="Marcado como leído.", more="Preferencia guardada.", less="Preferencia guardada.",
-                        quality="Valoración de la fuente guardada.")
+                        quality="Valoración de la fuente guardada.", unreact="Valoración retirada.")
         flash(messages[action])
+        origin = reading_origin()
+        if request.form.get("volver") == "lista":
+            anchor = None if action == "read" else f"publicacion-{article_id}"
+            return redirect(return_to_listing(origin, anchor), 303)
         if action == "read" and request.form.get("volver") == "edicion":
             return redirect(url_for("listing"), 303)
-        return redirect(url_for("reader", article_id=article_id), 303)
+        return redirect(url_for("reader", article_id=article_id, **origin), 303)
 
     @app.get("/fuentes/reddit")
     def reddit():
@@ -249,12 +317,21 @@ def create_app(directory=None):
         with store.connect() as db:
             config = settings(db)
             state = {row["source"]: row for row in db.execute("SELECT * FROM source_state")}
-            learned = preferences(db, int(time.time()))
+            learned = preferences(db, int(time.time()), config["learning"])
             learned_terms = sorted(((word, value) for word, value in learned[1].items() if abs(value) >= 1),
                                    key=lambda pair: abs(pair[1]), reverse=True)[:12]
             usage = db.execute("PRAGMA page_count").fetchone()[0] * db.execute("PRAGMA page_size").fetchone()[0]
         return render_template("settings.html", config=config, state=state, learned=learned,
                                learned_terms=learned_terms, usage=usage, limits=INTEGER_OPTIONS)
+
+    @app.get("/ajustes/descartadas")
+    def discarded():
+        with store.connect() as db:
+            config = settings(db)
+            threshold = config["threshold"]
+            candidates = edition_candidates(db, int(time.time()), config, minimum_score=max(0, threshold - 8))
+            rows = [article for article in candidates if article["score"] < threshold][:15]
+        return render_template("discarded.html", rows=rows, threshold=threshold, origin={"origen": "descartadas"})
 
     @app.post("/ajustes/<operation>")
     def update_options(operation):

@@ -7,28 +7,31 @@ Periódico personal para Synology DS224+, con ocho temáticas, edición diaria, 
 El Compose usa `cpu_shares: 256` para priorizar SuperRadar durante la contención de CPU en Container Manager.
 
 1. Descomprime la carpeta `SuperRadar` en la carpeta compartida `docker` del NAS. Instala **Container Manager** desde el Centro de paquetes si aún no lo tienes.
-2. En la carpeta del proyecto, copia `.env.example` a `.env`. Pon `RADAR_BIND` en la IP LAN fija de tu NAS para acceder directamente desde el Mac o iPhone. El valor predeterminado `127.0.0.1` permite conectarlo a un proxy inverso local sin exponer el servicio en la red. Puedes fijar una contraseña robusta con `RADAR_PASSWORD`.
-3. En **Container Manager → Proyecto → Crear**, elige la carpeta y el archivo `docker-compose.yml`, y construye e inicia el proyecto. Por SSH, el equivalente en esa carpeta es `docker compose up -d --build`.
-4. Si no fijaste una contraseña, el primer arranque genera una. Se lee localmente con `docker compose exec superradar cat /app/data/access.txt`. El usuario predeterminado es `radar`.
-5. Si configuraste la IP LAN, accede desde Safari a `http://IP-LAN-DEL-NAS:8787`. Usa un proxy inverso HTTPS de DSM y `RADAR_SECURE_COOKIE=1` si tienes TLS, y mantén 8787 sin redirección de puertos en el router. En iPhone puedes añadir la página a la pantalla de inicio desde el menú Compartir de Safari.
+2. En la carpeta del proyecto, copia `.env.example` a `.env`. Pon `RADAR_BIND` en la IP LAN fija de tu NAS para acceder desde el Mac o iPhone. El valor predeterminado `127.0.0.1` permite usar un proxy inverso local.
+3. En **Container Manager → Proyecto → Crear**, elige la carpeta y el archivo `docker-compose.yml`, y construye e inicia el proyecto.
+4. Si configuraste la IP LAN, accede desde Safari a `http://IP-LAN-DEL-NAS:8787`. Usa el acceso directo dentro de la red privada y mantén el puerto sin redirección en el router. Si tienes un proxy HTTPS en DSM, puedes activar `RADAR_SECURE_COOKIE=1`. En iPhone puedes añadir la página a la pantalla de inicio desde el menú Compartir de Safari.
 
 Compose crea el volumen `radar-data`. Para actualizar, conserva el proyecto y vuelve a construirlo. Evita la opción de eliminación de volúmenes durante una actualización. La base permite usar la copia en línea de SQLite o respaldar todo el volumen con el servicio detenido.
 
 ### Entrar directamente desde la red privada
 
-Añade `RADAR_AUTH_ENABLED=0` al `.env` que usa tu instalación y ejecuta el script de actualización. Quien pueda abrir la dirección de SuperRadar podrá acceder a la edición, la biblioteca y los ajustes. Usa esta opción dentro de una red privada de confianza. Cambia el valor a `1` para volver a pedir usuario y contraseña.
+SuperRadar abre sin contraseña con `RADAR_AUTH_ENABLED=0`, su valor predeterminado. Si un proyecto existente especifica `RADAR_AUTH_ENABLED=1` en Compose o en `.env`, cambia ese valor a `0` y recrea el contenedor desde el mismo proyecto en Container Manager. Quien pueda abrir la dirección podrá acceder a la edición, la biblioteca y los ajustes.
+
+El modo opcional con `RADAR_AUTH_ENABLED=1` usa el usuario `radar` y la contraseña de `RADAR_PASSWORD` o la que genera en `/app/data/access.txt`.
 
 ## Cómo funciona
 
-**Mi edición** muestra las noticias pendientes del día. Usa **Marcar como leído y volver** al final de la lectura. Puedes incluir las leídas en cualquier momento y consultarlas en **Historial**.
+**Mi edición** muestra las noticias pendientes del día y su recuento por temática. Usa **Marcar como leído y volver** al final de la lectura. Puedes incluir las leídas en cualquier momento y consultarlas en **Historial**. El lector recuerda el tamaño de letra en el navegador y su enlace de vuelta recupera el filtro desde el que abriste la publicación.
 
 En **Mi edición**, los movimientos de mercado aparecen a partir de ±5 %. Bitcoin se compara con las últimas 24 horas usando CoinGecko. Nvidia (NVDA), AMD, Microsoft (MSFT), Alphabet (GOOGL), Broadcom (AVGO) y Palantir (PLTR) se comparan con el cierre anterior usando Nasdaq. Los avisos se comprueban en cada escaneo y muestran la fecha del dato.
 
-BeInCrypto en Español entra en Bitcoin con el mismo filtro que Bitfinanzas, CriptoNoticias y Cointelegraph. Para elEconomista.es, el catálogo consulta titulares de Bitcoin e IA vía Google Noticias y verifica el dominio del medio. El lector enlaza la publicación desde el agregador.
+BeInCrypto en Español entra en Bitcoin con el mismo filtro que Bitfinanzas, CriptoNoticias y Cointelegraph. Para elEconomista.es, el catálogo consulta titulares de Bitcoin e IA vía Google Noticias y verifica el dominio del medio. El lector enlaza la publicación desde el agregador. En Fiscalidad española, el catálogo filtra las novedades oficiales de la Agencia Tributaria y del BOE.
 
-- Hace un primer escaneo al arrancar y vuelve a consultar las fuentes cada tres horas. Después de las 06:00, hora peninsular española, fija una edición cuando hay candidatos elegibles. La sección **Ajustes → Fuentes** indica el resultado de cada conexión y permite solicitar un escaneo.
+- Hace un primer escaneo al arrancar y vuelve a consultar las fuentes cada tres horas. Después de las 06:00, hora peninsular española, fija una edición cuando hay candidatos elegibles. Si falla un escaneo, espera 15 minutos antes de reintentarlo y puede publicar con los candidatos almacenados. En **Ajustes → Fuentes** puedes ver el resultado de cada conexión y solicitar un escaneo.
+- Los avisos oficiales recientes de seguridad de Synology y Bitcoin Core aparecen en la portada en el siguiente escaneo. Las noticias de la edición y las cotizaciones se procesan por separado.
+- En **Ajustes → Mi algoritmo → Ver noticias descartadas cerca del umbral** puedes revisar la puntuación y valorar las candidatas de los últimos siete días. Pulsa de nuevo una valoración activa para retirarla.
 - El lector utiliza el texto entregado por RSS o Atom, con enlace a la publicación original. Las traducciones se generan en CPU dentro del contenedor. La instalación del modelo requiere Internet al construir la imagen. Puedes usar `ENABLE_TRANSLATION=0` y desactivar las fuentes oficiales extranjeras en Ajustes si quieres la imagen reducida.
-- Los ajustes de umbral, intervalo, retención, presupuesto, aprendizaje, temas, palabras y bloqueos se guardan en SQLite. El presupuesto de almacenamiento se aplica a los datos editoriales. Las publicaciones de la biblioteca se protegen aunque superen ese presupuesto.
+- Los ajustes de umbral, intervalo, retención, presupuesto, aprendizaje, temas, palabras y bloqueos se guardan en SQLite. El presupuesto de almacenamiento protege primero los guardados y la edición vigente.
 - El catálogo lee RSS y Atom, incluidas las publicaciones del canal oficial de OpenAI en YouTube. Se pueden añadir otros canales editando `config/sources.json` con su identificador de canal. Esta conexión usa feeds públicos gratuitos y enlaces directos a los vídeos.
 - Las suscripciones de la cuenta de YouTube requieren autorización de Google. El catálogo añade canales temáticos de iPhone, Mac y MacBook y prioriza cobertura de lanzamientos, análisis, rendimiento y soporte.
 
@@ -52,8 +55,7 @@ El servidor de desarrollo también usa el puerto 8787 y la carpeta `data/`. Para
 
 ## Validación de esta versión
 
-- Los 23 canales devolvieron entradas procesables en el escaneo de prueba. La edición resultante publicó 6 artículos, con 1 descubrimiento, y el traductor local procesó 12 candidatos.
-- Pasaron 7 pruebas automatizadas de selección, aprendizaje, deduplicación, autenticación, CSRF, XML y protección de guardados. La auditoría de las dependencias de Python no devolvió vulnerabilidades conocidas.
+- El conjunto de pruebas cubre selección, aprendizaje, deduplicación, modo de acceso directo y opcional con contraseña, CSRF, XML, reintentos, avisos y protección de la edición y la biblioteca.
 - El contenedor arrancó en Docker `linux/amd64`, con UID 10001 y un límite configurado de 1 GiB. La biblioteca y la sesión persistieron tras un reinicio. El traductor también se comprobó con la ruta de CPU genérica en Cloud. Falta medir el consumo y validar el arranque en el DS224+ físico.
 - La interfaz se comprobó con Chromium en escritorio, un perfil táctil de iPhone de 390 px y uno de 320 px. La prueba en Safari del dispositivo queda pendiente.
 

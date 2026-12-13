@@ -23,6 +23,7 @@
   <section class="panel">
     <h2>Mi algoritmo</h2>
     <p>Edición a las {{ '%02d:00'|format(config.edition_hour) }} · {{ config.discovery_percent }} % de descubrimiento.</p>
+    <p class="settings-link"><a href="{{ url_for('discarded') }}">Ver noticias descartadas cerca del umbral</a></p>
     {% for key, info in config.topics.items() %}
     <details class="topic-setting">
       <summary>{{ info.name }} <span class="muted mono">{{ '%+.1f'|format(learned[0][key]) }}</span></summary>
@@ -39,9 +40,13 @@
     <h3>Palabras aprendidas</h3>
     <p class="mono">{{ learned_terms|map(attribute=0)|join(' · ') }}</p>
     {% endif %}
-    <form method="post" action="{{ url_for('update_options', operation='restablecer') }}" class="reset">
-      <input type="hidden" name="csrf" value="{{ csrf }}"><button>Restablecer aprendizaje</button>
-    </form>
+    <details class="reset">
+      <summary>Restablecer aprendizaje</summary>
+      <form method="post" action="{{ url_for('update_options', operation='restablecer') }}">
+        <p>Se borrarán las preferencias aprendidas a partir de tus valoraciones, lecturas y guardados.</p>
+        <input type="hidden" name="csrf" value="{{ csrf }}"><button>Confirmar restablecimiento</button>
+      </form>
+    </details>
   </section>
 </div>
 <section class="panel sources" id="fuentes">
