@@ -89,13 +89,18 @@ def canonical_url(link, feed):
     return urlunsplit(("https", parts.hostname, parts.path or "/", urlencode(sorted(query)), ""))
 
 
-def read_entries(payload, feed):
+def read_entries(payload, feed, publisher_host=None):
     root = fromstring(payload, forbid_dtd=False, forbid_entities=True, forbid_external=True)
     tag = lambda node: node.tag.rsplit("}", 1)[-1]
     if tag(root) not in {"rss", "feed", "RDF"}:
         raise ValueError("La fuente no devuelve RSS o Atom")
     articles = []
     for entry in (node for node in root.iter() if tag(node) in {"item", "entry"}):
+        if publisher_host:
+            publisher = next((https_url(element.get("url", "")) for element in entry
+                              if tag(element) == "source"), None)
+            if not publisher or publisher.hostname != publisher_host:
+                continue
         fields = {}
         links = []
         for element in entry:
@@ -110,11 +115,16 @@ def read_entries(payload, feed):
                     if (candidate := canonical_url(link.strip(), feed))), None)
         published = next((date for key in ("pubDate", "published", "date", "updated")
                           if (date := publication_time(fields.get(key, ""))) is not None), None)
-        title = plain_text(fields.get("title", ""))[:280]
-        summary = plain_text(fields.get("summary") or fields.get("description") or fields.get("media_description") or "")[:900]
-        full_text = plain_text(fields.get("encoded") or fields.get("content") or "")[:16000]
+        title = plain_text(fields.get("title", ""))
+        if publisher_host:
+            title = title.removesuffix(f" - {fields['source']}")
+            summary, full_text = "", ""
+        else:
+            summary = plain_text(fields.get("summary") or fields.get("description")
+                                 or fields.get("media_description") or "")[:900]
+            full_text = plain_text(fields.get("encoded") or fields.get("content") or "")[:16000]
         if url and published is not None and title:
-            articles.append(dict(url=url, published=published, title=title,
+            articles.append(dict(url=url, published=published, title=title[:280],
                                  summary=summary or full_text[:900], body=full_text or summary,
                                  full_text=bool(full_text and len(full_text) > len(summary))))
     return articles
@@ -136,7 +146,7 @@ def fetch(source):
             raise ValueError("URL HTTPS inválida")
         request = Request(url, headers={"User-Agent": "SuperRadar/0.1 (lector RSS personal)",
                                         "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml"})
-        return source, read_entries(bounded_response(request), url), None
+        return source, read_entries(bounded_response(request), url, source.get("publisher_host")), None
     except Exception as error:
         return source, [], f"{type(error).__name__}: {error}"[:180]
 

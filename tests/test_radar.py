@@ -146,6 +146,26 @@ class EditorialTests(unittest.TestCase):
 
 
 class DefensiveChecks(unittest.TestCase):
+    def test_syndicated_feed_keeps_only_configured_publisher(self):
+        payload = b"""<rss><channel>
+          <item><title>Nvidia presenta nuevos chips - El Economista</title>
+            <link>https://news.google.com/rss/articles/chips</link>
+            <pubDate>Sat, 12 Dec 2026 10:00:00 GMT</pubDate>
+            <description>Nvidia presenta nuevos chips El Economista</description>
+            <source url="https://www.eleconomista.es">El Economista</source>
+          </item>
+          <item><title>Nvidia presenta nuevos chips - Otra Fuente</title>
+            <link>https://news.google.com/rss/articles/other</link>
+            <pubDate>Sat, 12 Dec 2026 10:00:00 GMT</pubDate>
+            <source url="https://otra-fuente.example">Otra Fuente</source>
+          </item>
+        </channel></rss>"""
+        source = SOURCES["eleconomista"]
+        rows = read_entries(payload, source["url"], source["publisher_host"])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["title"], "Nvidia presenta nuevos chips")
+        self.assertEqual(rows[0]["body"], "")
+
     def test_direct_access_keeps_csrf(self):
         with tempfile.TemporaryDirectory() as location, patch.dict(os.environ, {"RADAR_AUTH_ENABLED": "0"}):
             app = create_app(location)

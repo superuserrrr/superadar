@@ -28,7 +28,7 @@
     <div class="prose" data-resume-url="{{ url_for('article_action', article_id=article.id, action='resume') }}" data-csrf="{{ csrf }}">
       {% for paragraph in article.body.split('\n\n') if paragraph %}<p>{{ paragraph }}</p>{% endfor %}
     </div>
-    <p class="original">{% if not article.body %}La fuente solo facilita el titular. {% elif not article.full_text %}Extracto facilitado por la fuente. {% endif %}<a href="{{ article.url }}" rel="noreferrer">Abrir en la fuente ↗</a></p>
+    <p class="original">{% if not article.body %}La fuente solo facilita el titular. {% elif not article.full_text %}Extracto facilitado por la fuente. {% endif %}<a href="{{ article.url }}" rel="noreferrer">{{ 'Abrir vía Google Noticias' if sources.get(article.source, {}).get('publisher_host') else 'Abrir en la fuente' }} ↗</a></p>
     {% if related %}
     <details class="panel why">
       <summary>Otras fuentes sobre esta noticia</summary>

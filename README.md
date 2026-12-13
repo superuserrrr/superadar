@@ -1,4 +1,4 @@
-# SuperRadar 0.1
+# SuperRadar 0.1.2
 
 Periódico personal para Synology DS224+, con ocho temáticas, edición diaria, aprendizaje local, lectura integrada y biblioteca. [Decisiones de proyecto](AGENTS.md).
 
@@ -21,6 +21,8 @@ Añade `RADAR_AUTH_ENABLED=0` al `.env` que usa tu instalación y ejecuta el scr
 ## Cómo funciona
 
 En **Mi edición**, los movimientos de mercado aparecen a partir de ±5 %. Bitcoin se compara con las últimas 24 horas usando CoinGecko. Nvidia (NVDA), AMD, Microsoft (MSFT), Alphabet (GOOGL), Broadcom (AVGO) y Palantir (PLTR) se comparan con el cierre anterior usando Nasdaq. Los avisos se comprueban en cada escaneo y muestran la fecha del dato.
+
+BeInCrypto en Español entra en Bitcoin con el mismo filtro que Bitfinanzas, CriptoNoticias y Cointelegraph. Para elEconomista.es, el catálogo consulta titulares de Bitcoin e IA vía Google Noticias y verifica el dominio del medio. El lector enlaza la publicación desde el agregador.
 
 - Hace un primer escaneo al arrancar y vuelve a consultar las fuentes cada tres horas. Después de las 06:00, hora peninsular española, fija una edición cuando hay candidatos elegibles. La sección **Ajustes → Fuentes** indica el resultado de cada conexión y permite solicitar un escaneo.
 - El lector utiliza el texto entregado por RSS o Atom, con enlace a la publicación original. Las traducciones se generan en CPU dentro del contenedor. La instalación del modelo requiere Internet al construir la imagen. Puedes usar `ENABLE_TRANSLATION=0` y desactivar las fuentes oficiales extranjeras en Ajustes si quieres la imagen reducida.
