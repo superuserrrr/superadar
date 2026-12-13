@@ -158,9 +158,49 @@ def nuclear_milestone(tokens):
     ))
 
 
+def iaea_impact(title):
+    """Identify a concrete development in a headline from the OIEA feed."""
+    if any(contains(title, term) for term in (
+        "school", "training", "workshop", "webinar", "symposium", "townhall",
+        "call for papers", "call for abstracts", "career", "careers", "steering committee",
+    )):
+        return None
+
+    def mentions(*terms):
+        return any(contains(title, term) for term in terms)
+
+    plant = mentions("nuclear power plant", "nuclear power station", "nuclear plant",
+                     "nuclear reactor", "reactor", "nuclear unit", "smr")
+    if plant and mentions("reaches first criticality", "achieves first criticality",
+                          "connected to the grid", "connects to the grid", "enters commercial operation",
+                          "begins commercial operation", "first concrete poured",
+                          "construction begins", "construction starts", "begins construction",
+                          "final investment decision", "permanently shuts down", "permanent shutdown"):
+        return "Hito de construcción, operación o cierre"
+    if plant and mentions("grants operating licence", "grants operating license", "licence granted",
+                          "license granted", "issues operating licence", "issues operating license",
+                          "approves construction", "grants construction permit", "licence revoked",
+                          "license revoked", "approves lifetime extension"):
+        return "Decisión regulatoria sobre un reactor o central"
+    if plant and mentions("loses off site power", "loss of off site power", "unplanned shutdown",
+                          "emergency shutdown", "radiological release confirmed",
+                          "confirmed radioactive release", "actual release of radioactive material"):
+        return "Incidente con consecuencias operativas o radiológicas"
+    if mentions("adopts new safety standards", "issues new safety requirements") and mentions(
+        "nuclear", "nuclear power", "reactor", "radiological events"
+    ):
+        return "Nuevo requisito internacional de seguridad"
+    if mentions("new guide for rating and communicating nuclear and radiological events"):
+        return "Nueva guía internacional para clasificar y comunicar incidentes"
+    return None
+
+
 def rank(article, source, config, learned, now):
     title = f" {' '.join(words(article['title']))} "
     text = f" {' '.join(words(article['title'] + ' ' + article['summary']))} "
+    iaea_reason = iaea_impact(title) if source["id"] == "iaea" else None
+    if source["id"] == "iaea" and not iaea_reason:
+        return None
     hardware_coverage = source.get("hardware") and any(contains(title, term) for term in (
         "presenta", "lanzamiento", "análisis", "review", "comparativa", "a prueba",
         "batería", "autonomía", "rendimiento", "reparación", "seguridad",
@@ -175,7 +215,7 @@ def rank(article, source, config, learned, now):
     topic_scores = []
     for key in source["topics"]:
         topic = config["topics"][key]
-        if key == "nuclear" and not nuclear_milestone(title):
+        if key == "nuclear" and not (iaea_reason or nuclear_milestone(title)):
             continue
         if key == "tax" and source["id"].startswith("boe") and not any(
                 contains(title, word) for word in LEGAL_TAX_TERMS):
@@ -184,7 +224,9 @@ def rank(article, source, config, learned, now):
             continue
         hits = [word for word in topic["keywords"] if contains(text, word)]
         strong = sum(contains(title, word) for word in hits)
-        if hits:
+        if iaea_reason and key == "nuclear":
+            topic_scores.append((max(17, min(24, 5 * len(hits) + 10 * strong)), key, hits))
+        elif hits:
             topic_scores.append((min(24, 5 * len(hits) + 10 * strong), key, hits))
     if not topic_scores:
         return None
@@ -198,7 +240,7 @@ def rank(article, source, config, learned, now):
     adjustment = max(-20, min(20, topic_weights[topic] * 0.5
                               + sum(keyword_weights[word] for word in keywords) * 0.3))
     official = source["official"]
-    evidence = hardware_coverage or any(contains(text, word) for word in (
+    evidence = iaea_reason or hardware_coverage or any(contains(text, word) for word in (
         "publica", "ley", "decreto", "reglamento", "vulnerabilidad", "seguridad",
         "releases", "release", "fix", "security", "updates", "actualización",
         "lanzamiento", "compatible", "introduces", "resultados", "nuevas funciones",
@@ -218,10 +260,10 @@ def rank(article, source, config, learned, now):
                     freshness=clamp(100 - (now - article["published"]) / DAY * 8))
     score = sum(criteria[key] * weight for key, weight in config["weights"].items()) / 100
     score -= 15 * flags + 16 * rumor + 5 * opinion
-    reason = "Coincide con " + ", ".join(hits[:3])
+    reason = iaea_reason or "Coincide con " + ", ".join(hits[:3])
     if official:
         reason += " · Fuente oficial"
-    if evidence:
+    if evidence and not iaea_reason:
         reason += " · Señales de impacto en el texto"
     if actionable:
         reason += " · Aplicación práctica"
@@ -285,8 +327,11 @@ def save_edition(db, timestamp, config):
     prior = [row for row in recent if row["id"] in prior_ids]
     unique = []
     for article in recent:
-        if article["topic"] == "nuclear" and not nuclear_milestone(f" {' '.join(words(article['title_original']))} "):
-            continue
+        if article["topic"] == "nuclear":
+            title = f" {' '.join(words(article['title_original']))} "
+            relevant = iaea_impact(title) if article["source"] == "iaea" else nuclear_milestone(title)
+            if not relevant:
+                continue
         if article["id"] in prior_ids or any(similar(article, other) for other in prior + unique):
             continue
         unique.append(article)

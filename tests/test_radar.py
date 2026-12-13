@@ -67,6 +67,15 @@ class EditorialTests(unittest.TestCase):
             milestone = dict(candidate, title="First reactor reaches first criticality")
             self.assertIsNone(rank(routine, source, config, learned, self.now))
             self.assertIsNotNone(rank(milestone, source, config, learned, self.now))
+            for title in (
+                "IAEA SMR School in the Republic of Korea Highlights Pathways to Deployment",
+                "IAEA Concludes Long Term Operation Safety Review at Japan’s Mihama Nuclear Power Plant",
+                "Update 379 – IAEA Director General Statement on Situation in Ukraine",
+            ):
+                with self.subTest(title=title):
+                    self.assertIsNone(rank(dict(candidate, title=title), source, config, learned, self.now))
+            guide = dict(candidate, title="IAEA and OECD/NEA Release New Guide for Rating and Communicating Nuclear and Radiological Events")
+            self.assertIn("Nueva guía internacional", rank(guide, source, config, learned, self.now)["reason"])
         shortlist = [dict(id=i, topic="nuclear", source="iaea", discover=False) for i in range(3)]
         self.assertEqual(select(shortlist, 10, 20), [(0, False)])
 
