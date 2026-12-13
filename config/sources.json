@@ -3,13 +3,13 @@
   {"id": "applesfera-iphone", "name": "Applesfera · iPhone", "topics": ["apple"], "language": "es", "quality": 86, "official": false, "discover": false, "hardware": true, "url": "https://www.applesfera.com/categoria/iphone/rss2.xml"},
   {"id": "applesfera-mac", "name": "Applesfera · Mac", "topics": ["apple"], "language": "es", "quality": 86, "official": false, "discover": false, "hardware": true, "url": "https://www.applesfera.com/tag/mac/rss2.xml"},
   {"id": "xataka-macbook", "name": "Xataka · MacBook", "topics": ["apple"], "language": "es", "quality": 86, "official": false, "discover": true, "hardware": true, "url": "https://www.xataka.com/tag/macbook/rss2.xml"},
-  {"id": "apple-news", "name": "Apple Newsroom", "topics": ["apple"], "language": "es", "quality": 98, "official": true, "discover": false, "url": "https://www.apple.com/es/newsroom/rss-feed.rss"},
-  {"id": "apple-dev", "name": "Apple Developer", "topics": ["apple"], "language": "en", "quality": 98, "official": true, "discover": false, "url": "https://developer.apple.com/news/rss/"},
+  {"id": "apple-news", "publisher_group": "apple", "name": "Apple Newsroom", "topics": ["apple"], "language": "es", "quality": 98, "official": true, "discover": false, "url": "https://www.apple.com/es/newsroom/rss-feed.rss"},
+  {"id": "apple-dev", "publisher_group": "apple", "name": "Apple Developer", "topics": ["apple"], "language": "en", "quality": 98, "official": true, "discover": false, "url": "https://developer.apple.com/news/rss/"},
   {"id": "genbeta", "name": "Genbeta", "topics": ["apple"], "language": "es", "quality": 82, "official": false, "discover": true, "url": "https://www.genbeta.com/feedburner.xml"},
   {"id": "xataka-ai", "name": "Xataka · IA", "topics": ["ai"], "language": "es", "quality": 84, "official": false, "discover": false, "url": "https://www.xataka.com/categoria/inteligencia-artificial/rss2.xml"},
   {"id": "eleconomista", "name": "elEconomista.es", "topics": ["bitcoin", "ai"], "language": "es", "quality": 88, "official": false, "discover": false, "publisher_host": "www.eleconomista.es", "url": "https://news.google.com/rss/search?q=site%3Aeleconomista.es+%28bitcoin+OR+Nvidia+OR+%22inteligencia+artificial%22%29+when%3A7d&hl=es&gl=ES&ceid=ES%3Aes"},
   {"id": "google-ai", "name": "Google · IA", "topics": ["ai"], "language": "en", "quality": 96, "official": true, "discover": false, "url": "https://blog.google/innovation-and-ai/rss/"},
-  {"id": "openai-codex", "name": "OpenAI · Codex", "topics": ["ai"], "language": "en", "quality": 96, "official": true, "discover": true, "url": "https://github.com/openai/codex/releases.atom"},
+  {"id": "openai-codex", "publisher_group": "openai", "name": "OpenAI · Codex", "topics": ["ai"], "language": "en", "quality": 96, "official": true, "discover": true, "url": "https://github.com/openai/codex/releases.atom"},
   {"id": "anthropic", "name": "Anthropic · Claude Code", "topics": ["ai"], "language": "en", "quality": 96, "official": true, "discover": true, "url": "https://github.com/anthropics/claude-code/releases.atom"},
   {"id": "xataka-btc", "name": "Xataka · Bitcoin", "topics": ["bitcoin"], "language": "es", "quality": 82, "official": false, "discover": false, "url": "https://www.xataka.com/tag/bitcoin/rss2.xml"},
   {"id": "bitfinanzas", "name": "Bitfinanzas", "topics": ["bitcoin"], "language": "es", "quality": 82, "official": false, "discover": true, "bitcoin_focus": true, "url": "https://bitfinanzas.com/categoria/bitcoin/feed/"},
@@ -30,5 +30,5 @@
   {"id": "synology", "name": "Synology · Avisos de seguridad", "topics": ["synology"], "language": "en", "quality": 100, "official": true, "discover": false, "url": "https://www.synology.com/api/rssfeed/security/en-global"},
   {"id": "naseros", "name": "NASeros", "topics": ["synology"], "language": "es", "quality": 86, "official": false, "discover": true, "url": "https://naseros.com/feed/"},
   {"id": "xataka-synology", "name": "Xataka · Synology", "topics": ["synology"], "language": "es", "quality": 85, "official": false, "discover": false, "url": "https://www.xataka.com/tag/synology/rss2.xml"},
-  {"id": "youtube-openai", "name": "OpenAI · YouTube", "topics": ["ai"], "language": "en", "quality": 94, "official": true, "discover": true, "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCXZCJLdBC09xxGZ6gcdrc6A"}
+  {"id": "youtube-openai", "publisher_group": "openai", "name": "OpenAI · YouTube", "topics": ["ai"], "language": "en", "quality": 94, "official": true, "discover": true, "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCXZCJLdBC09xxGZ6gcdrc6A"}
 ]

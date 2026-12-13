@@ -20,6 +20,8 @@ Añade `RADAR_AUTH_ENABLED=0` al `.env` que usa tu instalación y ejecuta el scr
 
 ## Cómo funciona
 
+**Mi edición** muestra las noticias pendientes del día. Usa **Marcar como leído y volver** al final de la lectura. Puedes incluir las leídas en cualquier momento y consultarlas en **Historial**.
+
 En **Mi edición**, los movimientos de mercado aparecen a partir de ±5 %. Bitcoin se compara con las últimas 24 horas usando CoinGecko. Nvidia (NVDA), AMD, Microsoft (MSFT), Alphabet (GOOGL), Broadcom (AVGO) y Palantir (PLTR) se comparan con el cierre anterior usando Nasdaq. Los avisos se comprueban en cada escaneo y muestran la fecha del dato.
 
 BeInCrypto en Español entra en Bitcoin con el mismo filtro que Bitfinanzas, CriptoNoticias y Cointelegraph. Para elEconomista.es, el catálogo consulta titulares de Bitcoin e IA vía Google Noticias y verifica el dominio del medio. El lector enlaza la publicación desde el agregador.

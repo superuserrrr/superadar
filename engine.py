@@ -11,7 +11,10 @@ import unicodedata
 from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from functools import lru_cache
+from math import sqrt
 from pathlib import Path
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from feeds import fetch_all
@@ -22,11 +25,12 @@ PROFILE = json.loads((ROOT / "config/editorial.json").read_text())
 SOURCES = {source["id"]: source for source in json.loads((ROOT / "config/sources.json").read_text())}
 TOPICS = PROFILE["topics"]
 DAY = 86400
+TRANSLATED_BODY_LIMIT = 3500
 REACTIONS = {"more": 8, "less": -8, "quality": -12, "saved": 4, "read": 1}
 STOPWORDS = set(("para sobre como esta este estas estos desde entre puede nuevo nueva nuevos nuevas "
                  "todo todos ahora tras cada sido the with that this from what which their your "
                  "have more will first has and are not por del con los las una sus más han puede "
-                 "pueden datos informa importante").split())
+                 "pueden datos informa importante a al de el en la un y o by for in is of on to").split())
 LEGAL_TAX_TERMS = ("fiscalidad", "tributaria", "tributario", "tributarias", "tributarios", "irpf",
                    "impuesto", "impuestos", "iva", "deducciones", "ley de arrendamientos",
                    "renta de las personas físicas", "rentas", "cuota de autónomos", "retenciones")
@@ -41,6 +45,23 @@ TOPIC_IMPACT = {
     "synology": ("actualización de seguridad", "security update", "container manager", "vulnerabilidad",
                  "package update", "synology photos", "synology drive", "synology calendar"),
 }
+TITLE_EVENTS = (
+    ("Cambio normativo", ("aprueba una ley", "aprueba la ley", "entra en vigor", "publica el decreto",
+                          "grants operating licence", "law takes effect")),
+    ("Corrección de seguridad", ("corrige una vulnerabilidad", "corrige vulnerabilidades",
+                                 "parche de seguridad", "fixes a vulnerability", "security patch")),
+    ("Disponibilidad anunciada", ("ya está disponible", "publica el código fuente",
+                                   "libera los pesos", "general availability", "open weights released")),
+    ("Resultados empresariales", ("resultados trimestrales", "publica sus resultados", "presenta el 10 q",
+                                   "earnings report", "reports quarterly results")),
+    ("Avance experimental", ("demuestra la corrección de errores", "demonstrates quantum error correction")),
+)
+IMPACT_TERMS = (
+    "publica", "ley", "decreto", "reglamento", "vulnerabilidad", "seguridad",
+    "releases", "release", "fix", "security", "updates", "actualización",
+    "lanzamiento", "compatible", "introduces", "resultados", "nuevas funciones",
+    "entra en vigor", "implementación", "study", "research", "demuestra", "reactor",
+)
 
 
 def normalize(text):
@@ -52,8 +73,15 @@ def words(text):
     return re.findall(r"[a-z0-9]+", normalize(text))
 
 
+@lru_cache(maxsize=512)
+def normalized_phrase(keyword):
+    phrase = " ".join(words(keyword))
+    return f" {phrase} " if phrase else ""
+
+
 def contains(tokens, keyword):
-    return f" {' '.join(words(keyword))} " in tokens
+    phrase = normalized_phrase(keyword)
+    return bool(phrase) and phrase in tokens
 
 
 def terms(title):
@@ -88,6 +116,10 @@ class Store:
                     reaction TEXT, resume INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE INDEX IF NOT EXISTS article_published ON article(published);
+                CREATE TABLE IF NOT EXISTS article_origin (
+                    article INTEGER PRIMARY KEY REFERENCES article(id) ON DELETE CASCADE,
+                    summary TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS editions (day TEXT PRIMARY KEY, created INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS edition_article (
                     day TEXT NOT NULL REFERENCES editions(day) ON DELETE CASCADE,
@@ -134,12 +166,16 @@ def settings(db):
     return result
 
 
-def preferences(db, now):
+def preferences(db, now, enabled=True):
     by_topic, by_keyword, by_source = Counter(), Counter(), Counter()
     familiar = set()
+    if not enabled:
+        return by_topic, by_keyword, by_source, familiar
     for signal in db.execute("SELECT * FROM learning WHERE time >= ?", (now - 180 * DAY,)):
-        weight = REACTIONS[signal["action"]] * 0.5 ** ((now - signal["time"]) / (60 * DAY))
-        by_source[signal["source"]] += weight
+        age = max(0, now - signal["time"])
+        weight = REACTIONS[signal["action"]] * 0.5 ** (age / (60 * DAY))
+        if signal["action"] != "less":
+            by_source[signal["source"]] += weight
         if signal["action"] != "quality":
             by_topic[signal["topic"]] += weight
             by_keyword.update({word: weight for word in json.loads(signal["keywords"])})
@@ -196,9 +232,46 @@ def iaea_impact(title):
     return None
 
 
+def topic_matches(keywords, title, summary):
+    """Count distinct phrases, giving priority to evidence in the headline."""
+    headline, supporting = [], []
+    seen = set()
+    ordered = sorted(keywords, key=lambda keyword: len(normalized_phrase(keyword)), reverse=True)
+    for text, matches in ((title, headline), (summary, supporting)):
+        for keyword in ordered:
+            phrase = normalized_phrase(keyword)
+            if not phrase or phrase not in text:
+                continue
+            if any(phrase in match or match in phrase for match in seen):
+                continue
+            matches.append(keyword)
+            seen.add(phrase)
+    match = min(24, 16 + 6 * (len(headline) - 1) + 2 * len(supporting)) if headline else min(12, 4 * len(supporting))
+    return match, bool(headline), headline + supporting
+
+
+def headline_event(title, summary, topic):
+    direct = next((name for name, phrases in TITLE_EVENTS
+                   if any(contains(title, phrase) for phrase in phrases)), None)
+    if direct:
+        return direct
+    if topic == "insurance" and any(contains(title, term) for term in ("eiopa", "dgsfp")) and any(
+        contains(summary, phrase) for phrase in ("ha publicado un informe", "publicó un informe",
+                                                   "publicó la memoria", "publica su informe")
+    ):
+        return "Informe de supervisión"
+    if topic == "bitcoin" and any(contains(title, term) for term in
+                                  ("mejoras de seguridad", "vulnerabilidad", "fallo de seguridad")) and any(
+        contains(title, phrase) for phrase in ("fecha límite", "actualizar sus dispositivos", "instalar el parche")
+    ):
+        return "Aviso de seguridad con acción o plazo"
+    return None
+
+
 def rank(article, source, config, learned, now):
     title = f" {' '.join(words(article['title']))} "
-    text = f" {' '.join(words(article['title'] + ' ' + article['summary']))} "
+    summary = f" {' '.join(words(article['summary']))} "
+    text = title + summary.lstrip()
     focused_bitcoin = source.get("bitcoin_focus") and any(
         contains(title, term) for term in ("bitcoin", "btc", "lightning network")
     )
@@ -214,8 +287,12 @@ def rank(article, source, config, learned, now):
     ))
     if source.get("hardware") and not hardware_coverage:
         return None
-    flags = sum(contains(title, word) for word in
-                ("patrocinado", "sponsored", "no vas a creer", "se dispara", "no te lo pierdas", "grand slam"))
+    if any(contains(title, word) for word in ("contenido patrocinado", "sponsored content", "publirreportaje")):
+        return None
+    flags = sum(contains(title, word) for word in (
+        "patrocinado", "sponsored", "no vas a creer", "no te lo pierdas", "grand slam",
+        "te hará rico", "rentabilidad garantizada", "beneficios garantizados",
+    ))
     rumor = any(contains(title, word) for word in ("rumor", "filtración", "leak", "rumour"))
     opinion = any(contains(title, word) for word in ("opinión", "editorial", "opinion"))
     topic_scores = []
@@ -228,17 +305,16 @@ def rank(article, source, config, learned, now):
             continue
         if any(contains(text, word) for word in topic["excluded"]):
             continue
-        hits = [word for word in topic["keywords"] if contains(text, word)]
+        match, headline, hits = topic_matches(topic["keywords"], title, summary)
         if focused_bitcoin and key == "bitcoin" and not hits and contains(title, "btc"):
-            hits = ["BTC"]
-        strong = sum(contains(title, word) for word in hits)
+            match, headline, hits = 16, True, ["BTC"]
         if iaea_reason and key == "nuclear":
-            topic_scores.append((max(17, min(24, 5 * len(hits) + 10 * strong)), key, hits))
+            topic_scores.append((max(17, match), True, key, hits))
         elif hits:
-            topic_scores.append((min(24, 5 * len(hits) + 10 * strong), key, hits))
+            topic_scores.append((match, headline, key, hits))
     if not topic_scores:
         return None
-    match, topic, hits = max(topic_scores, key=lambda match: match[0])
+    match, headline, topic, hits = max(topic_scores, key=lambda choice: (choice[1], choice[0]))
     if topic == "bitcoin" and any(contains(title, word) for word in
                                   ("predicción", "predice", "pronóstico de precio", "objetivo de precio",
                                    "price prediction", "price forecast", "precio hoy", "price today")):
@@ -246,34 +322,44 @@ def rank(article, source, config, learned, now):
 
     topic_weights, keyword_weights, source_weights, familiar = learned
     keywords = terms(article["title"])
+    keyword_signals = [keyword_weights[word] for word in keywords if keyword_weights[word]]
+    keyword_affinity = sum(keyword_signals) / sqrt(max(1, len(keyword_signals)))
     adjustment = max(-20, min(20, topic_weights[topic] * 0.5
-                              + sum(keyword_weights[word] for word in keywords) * 0.3))
+                              + keyword_affinity * 0.6))
     official = source["official"]
-    evidence = iaea_reason or hardware_coverage or any(contains(text, word) for word in (
-        "publica", "ley", "decreto", "reglamento", "vulnerabilidad", "seguridad",
-        "releases", "release", "fix", "security", "updates", "actualización",
-        "lanzamiento", "compatible", "introduces", "resultados", "nuevas funciones",
-        "entra en vigor", "implementación", "study", "research", "demuestra", "reactor")
-        + TOPIC_IMPACT[topic])
+    event = headline_event(title, summary, topic)
+    impact_terms = IMPACT_TERMS + TOPIC_IMPACT[topic]
+    if iaea_reason or event:
+        impact = 30
+    elif hardware_coverage or any(contains(title, word) for word in impact_terms):
+        impact = 18
+    else:
+        impact = 9 if any(contains(summary, word) for word in impact_terms) else 0
     actionable = any(contains(text, word) for word in (
         "guía", "tutorial", "cómo", "how to", "requisitos", "deducciones",
         "paso a paso", "documentación", "compatible", "solución", "configuración"))
+    actionable = actionable or (event is not None and any(contains(title, word) for word in (
+        "trámites", "plazo", "fecha límite", "actualizar sus dispositivos", "instalar el parche",
+    )))
     reliability = source["quality"] + max(-20, min(8, source_weights[source["id"]] / 2))
     if topic in {"tax", "insurance"} and not official:
         reliability -= 10
+    age = max(0, now - article["published"])
     criteria = dict(affinity=clamp(64 + match + (config["topics"][topic]["priority"] - 50) * 0.45 + adjustment),
-                    impact=clamp(62 + (17 if evidence else 0) + (13 if official else 0)),
+                    impact=clamp(60 + impact + (12 if official else 0)),
                     reliability=clamp(reliability),
                     utility=clamp(68 + (18 if actionable else 0) + (10 if article["full_text"] else 0)),
                     community=50,
-                    freshness=clamp(100 - (now - article["published"]) / DAY * 8))
+                    freshness=100 * 0.5 ** (age / (3 * DAY)))
     score = sum(criteria[key] * weight for key, weight in config["weights"].items()) / 100
     score -= 15 * flags + 16 * rumor + 5 * opinion
-    reason = iaea_reason or "Coincide con " + ", ".join(hits[:3])
+    reason = iaea_reason or ("Coincide con " if headline else "El extracto menciona ") + ", ".join(hits[:3])
     if official:
         reason += " · Fuente oficial"
-    if evidence and not iaea_reason:
-        reason += " · Señales de impacto en el texto"
+    if event and not iaea_reason:
+        reason += " · " + event
+    elif impact and not iaea_reason:
+        reason += " · Contexto de impacto"
     if actionable:
         reason += " · Aplicación práctica"
     if adjustment > 2:
@@ -284,35 +370,76 @@ def rank(article, source, config, learned, now):
                 kind="Rumor" if rumor else "Opinión" if opinion else "Publicación")
 
 
+@lru_cache(maxsize=2048)
+def headline_terms(title):
+    return frozenset(words(title)) - STOPWORDS
+
+
 def similar(left, right):
-    left_words = set(words(left["title"])) - STOPWORDS
-    right_words = set(words(right["title"])) - STOPWORDS
-    if left_words == right_words:
-        return bool(left_words)
+    left_words = headline_terms(left["title"])
+    right_words = headline_terms(right["title"])
     common = len(left_words & right_words)
-    return common >= 5 and common / len(left_words | right_words) >= 0.72
+    same_words = bool(left_words) and left_words == right_words
+    near_match = common >= 5 and (
+        common / len(left_words | right_words) >= 0.72
+        or (common / min(len(left_words), len(right_words)) >= 0.9
+            and common / max(len(left_words), len(right_words)) >= 0.65)
+    )
+    if not (same_words or near_match):
+        return False
+    version = r"\b[vV]?(\d+(?:\.\d+)+)\b"
+    left_versions = set(re.findall(version, left["title"]))
+    right_versions = set(re.findall(version, right["title"]))
+    if left_versions and right_versions and left_versions.isdisjoint(right_versions):
+        return False
+    left_numbers = set(re.findall(r"\b\d+(?:[.,]\d+)*\b", left["title"]))
+    right_numbers = set(re.findall(r"\b\d+(?:[.,]\d+)*\b", right["title"]))
+    return not left_numbers or not right_numbers or bool(left_numbers & right_numbers)
+
+
+def publisher_group(source_id):
+    source = SOURCES.get(source_id)
+    if not source:
+        return source_id
+    if source.get("publisher_group"):
+        return source["publisher_group"]
+    url = urlsplit(source["url"])
+    if url.hostname == "github.com":
+        return "github.com/" + url.path.strip("/").split("/", 1)[0].casefold()
+    return (source.get("publisher_host") or url.hostname or source_id).removeprefix("www.")
 
 
 def select(candidates, limit, percentage):
     """Reserve discovery slots and favor diversity across topics and publishers."""
+    candidates = [dict(article) for article in candidates]
     available = Counter(article["topic"] for article in candidates)
     topic_limits = {"nuclear": 1}
     size = min(limit, sum(min(topic_limits.get(topic, 3), count) for topic, count in available.items()))
     target = (size * percentage + 50) // 100
-    by_topic, by_source = Counter(), Counter()
+    by_topic, by_publisher = Counter(), Counter()
     chosen = {}
+    title_words = {article["id"]: headline_terms(article.get("title", "")) for article in candidates}
+    publishers = {source: publisher_group(source) for source in {article["source"] for article in candidates}}
+
+    def marginal_value(article):
+        tokens = title_words[article["id"]]
+        overlap = max((len(tokens & title_words[other]) / max(1, len(tokens | title_words[other]))
+                       for other in chosen), default=0)
+        return (article.get("score", 0) - 3 * by_topic[article["topic"]]
+                - 2.5 * by_publisher[publishers[article["source"]]] - 6 * overlap)
 
     def pick(pool, goal, discovery, diversify=True):
-        for article in pool:
-            if len(chosen) >= goal:
+        while len(chosen) < goal:
+            eligible = (article for article in pool
+                        if article["id"] not in chosen
+                        and by_topic[article["topic"]] < topic_limits.get(article["topic"], 3)
+                        and (not diversify or by_publisher[publishers[article["source"]]] < 2))
+            article = max(eligible, key=marginal_value, default=None)
+            if article is None:
                 break
-            topic, source = article["topic"], article["source"]
-            if (article["id"] in chosen or by_topic[topic] >= topic_limits.get(topic, 3)
-                    or (diversify and by_source[source] >= 2)):
-                continue
             chosen[article["id"]] = discovery
-            by_topic[topic] += 1
-            by_source[source] += 1
+            by_topic[article["topic"]] += 1
+            by_publisher[publishers[article["source"]]] += 1
 
     exploratory = [article for article in candidates if article["discover"]]
     pick(exploratory, target, True)
@@ -322,31 +449,64 @@ def select(candidates, limit, percentage):
     return [(article["id"], chosen[article["id"]]) for article in candidates if article["id"] in chosen]
 
 
+def edition_candidates(db, timestamp, config):
+    recent = db.execute("""
+        SELECT a.id, a.source, a.topic, a.published, a.title, a.title_original, a.full_text,
+               a.keywords, a.score, a.reason, a.discover, a.kind, a.read_at,
+               origin.summary AS summary_original, previous.article IS NOT NULL AS already_published,
+               state.blocked
+        FROM article a
+        LEFT JOIN article_origin origin ON origin.article=a.id
+        LEFT JOIN edition_article previous ON previous.article=a.id
+        LEFT JOIN source_state state ON state.source=a.source
+        WHERE a.published BETWEEN ? AND ?
+    """, (timestamp - config["max_age_days"] * DAY, timestamp)).fetchall()
+    prior = [row for row in recent if row["already_published"] or row["read_at"] is not None]
+    learned = preferences(db, timestamp, config["learning"])
+    ranked = []
+    for row in recent:
+        if row["already_published"] or row["read_at"] is not None or row["blocked"]:
+            continue
+        source = SOURCES.get(row["source"])
+        if source and source["language"] != "es" and not config["foreign_official"]:
+            continue
+        article = dict(row)
+        if source and row["summary_original"] is not None:
+            original = dict(article, title=row["title_original"], summary=row["summary_original"])
+            updated = rank(original, source, config, learned, timestamp)
+            if not updated:
+                continue
+            article.update({key: updated[key] for key in ("topic", "keywords", "score", "reason", "discover", "kind")})
+        elif row["topic"] == "nuclear":
+            title = normalized_phrase(row["title_original"])
+            relevant = iaea_impact(title) if row["source"] == "iaea" else nuclear_milestone(title)
+            if not relevant:
+                continue
+        if article["score"] >= config["threshold"]:
+            ranked.append(article)
+
+    ranked.sort(key=lambda article: (-article["score"], -article["published"], article["id"]))
+    unique = []
+    for article in ranked:
+        if any(similar(article, other) for other in prior + unique):
+            continue
+        unique.append(article)
+    return unique
+
+
 def save_edition(db, timestamp, config):
     day = date_of_edition(timestamp)
     if db.execute("SELECT 1 FROM editions WHERE day = ?", (day,)).fetchone():
         return
-    recent = db.execute("""
-        SELECT * FROM article a
-        WHERE published BETWEEN ? AND ? AND score >= ?
-          AND NOT EXISTS (SELECT 1 FROM source_state s WHERE s.source=a.source AND blocked)
-        ORDER BY score DESC, published DESC, id
-    """, (timestamp - config["max_age_days"] * DAY, timestamp, config["threshold"])).fetchall()
-    prior_ids = {row[0] for row in db.execute("SELECT article FROM edition_article")}
-    prior = [row for row in recent if row["id"] in prior_ids]
-    unique = []
-    for article in recent:
-        if article["topic"] == "nuclear":
-            title = f" {' '.join(words(article['title_original']))} "
-            relevant = iaea_impact(title) if article["source"] == "iaea" else nuclear_milestone(title)
-            if not relevant:
-                continue
-        if article["id"] in prior_ids or any(similar(article, other) for other in prior + unique):
-            continue
-        unique.append(article)
-    chosen = select(unique, config["target_max"], config["discovery_percent"])
+    candidates = edition_candidates(db, timestamp, config)
+    chosen = select(candidates, config["target_max"], config["discovery_percent"])
     if not chosen:
         return
+    by_id = {article["id"]: article for article in candidates}
+    db.executemany("""
+        UPDATE article SET topic=:topic, keywords=:keywords, score=:score, reason=:reason,
+                           discover=:discover, kind=:kind WHERE id=:id
+    """, (by_id[article_id] for article_id, _ in chosen))
     db.execute("INSERT INTO editions VALUES (?, ?)", (day, timestamp))
     db.executemany("INSERT INTO edition_article VALUES (?, ?, ?, ?)",
                    [(day, article_id, position, discovery)
@@ -363,7 +523,7 @@ def local_translate(articles):
         env["PYTHONPATH"] = str(extra_libs)
     env.update(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
     items = [text for article in articles for text in
-             (article["title"], article["summary"], article["body"][:3500])]
+             (article["title"], article["summary"], article["body"][:TRANSLATED_BODY_LIMIT])]
     result = subprocess.run([sys.executable, str(ROOT / "translate_local.py"), str(model)],
                             input=json.dumps(items), text=True, capture_output=True,
                             timeout=150, env=env, check=True)
@@ -374,10 +534,11 @@ def local_translate(articles):
 def ingest(store, now):
     with store.connect() as db:
         config = settings(db)
-        learned = preferences(db, now) if config["learning"] else (Counter(), Counter(), Counter(), set())
+        learned = preferences(db, now, config["learning"])
         blocked = {row[0] for row in db.execute("SELECT source FROM source_state WHERE blocked")}
-        known = {row["url"]: row for row in db.execute(
-            "SELECT * FROM article WHERE published >= ?", (now - config["max_age_days"] * DAY,))}
+        known = {row["url"]: row for row in db.execute("""
+            SELECT url, title_original, title, summary, body, translated FROM article WHERE published >= ?
+        """, (now - config["max_age_days"] * DAY,))}
     sources = [source for source in SOURCES.values() if source["id"] not in blocked and
                (source["language"] == "es" or (source["official"] and config["foreign_official"]))]
     new = {}
@@ -387,16 +548,19 @@ def ingest(store, now):
         for article in entries:
             if not now - config["max_age_days"] * DAY <= article["published"] <= now:
                 continue
+            if source["language"] == "en" and len(article["body"]) > TRANSLATED_BODY_LIMIT:
+                article = dict(article, full_text=False)
             ranked = rank(article, source, config, learned, now)
             if ranked and (article["url"] not in new or ranked["score"] > new[article["url"]]["score"]):
                 new[article["url"]] = ranked
 
     market_alerts = scan_market(int(time.time()))
     translated = {}
-    pending = sorted((article for article in new.values()
-                      if SOURCES[article["source"]]["language"] == "en" and article["url"] not in known
-                      and article["score"] >= config["threshold"] - 6),
-                     key=lambda article: article["score"], reverse=True)[:12]
+    untranslated = sorted((dict(article, id=url) for url, article in new.items()
+                           if SOURCES[article["source"]]["language"] == "en" and url not in known
+                           and article["score"] >= config["threshold"] - 6),
+                          key=lambda article: article["score"], reverse=True)
+    pending = [new[url] for url, _ in select(untranslated, 12, config["discovery_percent"])]
     translator_error = None
     if pending:
         try:
@@ -411,7 +575,7 @@ def ingest(store, now):
         """, status)
         for url, article in new.items():
             foreign = SOURCES[article["source"]]["language"] == "en"
-            original = article["title"]
+            original, original_summary = article["title"], article["summary"]
             if foreign:
                 cached = known.get(url)
                 text = translated.get(url)
@@ -419,15 +583,23 @@ def ingest(store, now):
                     text = cached["title"], cached["summary"], cached["body"]
                 if text is None:
                     continue
-                article["full_text"] = article["full_text"] and len(article["body"]) <= 3500
                 article["title"], article["summary"], article["body"] = text
-            db.execute("""
+            record = db.execute("""
                 INSERT INTO article(url, source, topic, published, title, summary, body, full_text,
                                     translated, title_original, keywords, score, reason, discover, kind)
                 VALUES (:url, :source, :topic, :published, :title, :summary, :body, :full_text,
                         :translated, :title_original, :keywords, :score, :reason, :discover, :kind)
                 ON CONFLICT(url) DO UPDATE SET score=excluded.score, reason=excluded.reason, discover=excluded.discover
-            """, dict(article, translated=foreign, title_original=original))
+                WHERE article.source=excluded.source AND article.title_original=excluded.title_original
+                  AND NOT EXISTS (SELECT 1 FROM edition_article WHERE edition_article.article=article.id)
+                RETURNING id
+            """, dict(article, translated=foreign, title_original=original)).fetchone()
+            if record:
+                db.execute("""
+                    INSERT INTO article_origin(article, summary) VALUES (?, ?)
+                    ON CONFLICT(article) DO UPDATE SET summary=excluded.summary
+                    WHERE article_origin.summary <> excluded.summary
+                """, (record["id"], original_summary))
         db.executemany("INSERT OR REPLACE INTO settings VALUES (?, ?)",
                        [("last_scan", json.dumps(now)), ("translator_error", json.dumps(translator_error)),
                         ("market_alerts", json.dumps(market_alerts))])
@@ -473,6 +645,8 @@ def feedback(db, article, action, now, learning_on):
 
 
 def scheduler(store, wakeup, stop, scans_enabled=True):
+    last_edition_day = None
+    next_edition_check = 0
     while not stop.is_set():
         try:
             now = int(time.time())
@@ -482,8 +656,14 @@ def scheduler(store, wakeup, stop, scans_enabled=True):
             if scans_enabled and (wakeup.is_set() or now - last_scan >= config["scan_hours"] * 3600):
                 wakeup.clear()
                 ingest(store, now)
-            with store.connect() as db:
-                save_edition(db, int(time.time()), settings(db))
+                next_edition_check = 0
+            now = int(time.time())
+            edition_day = date_of_edition(now)
+            if edition_day != last_edition_day or time.monotonic() >= next_edition_check:
+                with store.connect() as db:
+                    save_edition(db, now, settings(db))
+                last_edition_day = edition_day
+                next_edition_check = time.monotonic() + 300
         except Exception:
             logging.exception("Fallo en el ciclo de SuperRadar")
         wakeup.wait(20)

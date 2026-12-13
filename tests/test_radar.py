@@ -11,8 +11,8 @@ from zoneinfo import ZoneInfo
 from defusedxml.common import DefusedXmlException
 
 from app import create_app
-from engine import (SOURCES, Store, cleanup, date_of_edition, feedback, preferences, rank,
-                    save_edition, select, settings)
+from engine import (SOURCES, Store, cleanup, date_of_edition, feedback, ingest, preferences, rank,
+                    save_edition, select, settings, similar)
 from feeds import PublisherRedirects, canonical_url, plain_text, read_entries
 from market import recent_change, scan_market
 
@@ -51,6 +51,79 @@ class EditorialTests(unittest.TestCase):
             self.assertEqual((weights[0]["apple"], weights[2]["apple-news"]), (5, -7))
             feedback(db, entry, "unsave", self.now, True)
             self.assertEqual(preferences(db, self.now)[0]["apple"], 1)
+
+    def test_not_interested_changes_the_topic_without_penalizing_the_source(self):
+        with self.store.connect() as db:
+            article_id = article(db, "https://example.com/affinity", "Nueva versión de macOS", self.now)
+            entry = db.execute("SELECT * FROM article WHERE id=?", (article_id,)).fetchone()
+            feedback(db, entry, "less", self.now - 60 * 86400, True)
+            by_topic, by_keyword, by_source, _ = preferences(db, self.now)
+            self.assertEqual((by_topic["apple"], by_keyword["macos"], by_source["apple-news"]), (-4, -4, 0))
+
+    def test_editorial_evidence_prioritizes_a_real_decision(self):
+        source = SOURCES["eleconomista"]
+        with self.store.connect() as db:
+            config, learned = settings(db), preferences(db, self.now)
+            regulatory = rank(
+                dict(published=self.now, title="Madrid aprueba una ley de inteligencia artificial para los trámites",
+                     summary="Incluye cambios sobre los trámites administrativos y menciona bitcoin.", full_text=False),
+                source, config, learned, self.now)
+            routine = rank(
+                dict(published=self.now, title="Varias cifras comerciales del trimestre",
+                     summary="Las empresas hablaron de agentes e inteligencia artificial.", full_text=True),
+                source, config, learned, self.now)
+            self.assertEqual(regulatory["topic"], "ai")
+            self.assertIn("Cambio normativo", regulatory["reason"])
+            self.assertGreaterEqual(regulatory["score"], config["threshold"])
+            self.assertLess(routine["score"], config["threshold"])
+
+    def test_pending_candidates_are_scored_again_before_publication(self):
+        source = SOURCES["apple-news"]
+        candidate = dict(url="https://example.com/security", published=self.now,
+                         title="Apple corrige una vulnerabilidad de macOS",
+                         summary="La actualización de seguridad de macOS ya está disponible.",
+                         body="La actualización de seguridad de macOS ya está disponible.", full_text=True)
+        with patch("engine.fetch_all", return_value=[(source, [candidate], None)]), patch(
+                "engine.scan_market", return_value=[]):
+            ingest(self.store, self.now)
+            with self.store.connect() as db:
+                entry = db.execute("SELECT id FROM article WHERE url=?", (candidate["url"],)).fetchone()[0]
+                self.assertEqual(db.execute("SELECT summary FROM article_origin WHERE article=?",
+                                            (entry,)).fetchone()[0], candidate["summary"])
+                unrelated = article(db, "https://example.com/old", "Colección de invierno", self.now, score=99)
+                db.execute("INSERT INTO article_origin VALUES (?, ?)", (unrelated, "Nuevas prendas de abrigo."))
+                db.execute("UPDATE article SET score=1 WHERE id=?", (entry,))
+                save_edition(db, self.now, settings(db))
+                self.assertEqual([row[0] for row in db.execute("SELECT article FROM edition_article")], [entry])
+                self.assertIn("Corrección de seguridad", db.execute(
+                    "SELECT reason FROM article WHERE id=?", (entry,)).fetchone()[0])
+
+    def test_versions_of_the_same_product_are_distinct(self):
+        first = {"title": "Synology publica la actualización de seguridad DSM 7.2.1 para el NAS en 2026"}
+        revised = {"title": "Publicada la actualización de seguridad de Synology DSM 7.2.1 para el NAS"}
+        next_release = {"title": "Synology publica la actualización de seguridad DSM 7.2.2 para el NAS en 2026"}
+        self.assertTrue(similar(first, revised))
+        self.assertFalse(similar(first, next_release))
+        macos = "Apple publica la actualización de seguridad macOS 26.1 para el Mac en 2026"
+        self.assertFalse(similar({"title": macos}, {"title": macos.replace("26.1", "26.2")}))
+
+    def test_selection_gives_room_to_a_distinct_topic_when_scores_are_close(self):
+        candidates = [
+            dict(id=1, score=94, topic="ai", source="google-ai", discover=False, title="Nuevos agentes de IA"),
+            dict(id=2, score=92, topic="ai", source="xataka-ai", discover=False, title="Guía de productividad"),
+            dict(id=3, score=91, topic="insurance", source="aseguranza", discover=False, title="Cambio normativo de seguros"),
+        ]
+        self.assertEqual(select(candidates, 2, 20), [(1, False), (3, False)])
+
+    def test_channels_of_the_same_publisher_share_the_diversity_limit(self):
+        candidates = [
+            dict(id=1, score=100, topic="ai", source="xataka-ai", discover=False),
+            dict(id=2, score=99, topic="apple", source="xataka-macbook", discover=False),
+            dict(id=3, score=98, topic="bitcoin", source="xataka-btc", discover=False),
+            dict(id=4, score=85, topic="quantum", source="google-quantum", discover=False),
+        ]
+        self.assertEqual(select(candidates, 3, 20), [(1, False), (2, False), (4, False)])
+        self.assertEqual(select(candidates[:3], 3, 20), [(1, False), (2, False), (3, False)])
 
     def test_bitcoin_price_predictions_excluded(self):
         candidate = dict(published=self.now, title="Predicción del precio de Bitcoin",
@@ -123,6 +196,17 @@ class EditorialTests(unittest.TestCase):
             self.assertEqual((len(rows), sum(row["discovery"] for row in rows)), (10, 2))
             save_edition(db, self.now, settings(db))
             self.assertEqual(db.execute("SELECT COUNT(*) FROM edition_article").fetchone()[0], 10)
+
+    def test_an_article_from_a_blocked_publisher_still_prevents_repeats(self):
+        with self.store.connect() as db:
+            yesterday = self.now - 86400
+            lead = article(db, "https://example.com/first", "Apple corrige una vulnerabilidad de macOS", yesterday)
+            save_edition(db, yesterday, settings(db))
+            db.execute("INSERT INTO source_state(source, blocked) VALUES ('apple-news', 1)")
+            duplicate = article(db, "https://example.com/duplicate", "Apple corrige una vulnerabilidad de macOS", self.now)
+            db.execute("UPDATE article SET source='applesfera' WHERE id=?", (duplicate,))
+            save_edition(db, self.now, settings(db))
+            self.assertEqual([row[0] for row in db.execute("SELECT article FROM edition_article")], [lead])
 
     def test_short_edition_and_local_day(self):
         candidates = [dict(id=i, discover=i in (2, 3), topic=("ai", "apple")[i % 2],
