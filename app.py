@@ -22,7 +22,9 @@ from engine import (DAY, PROFILE, REACTIONS, SOURCES, TOPICS, Store, date_of_edi
 
 from reddit import communities as reddit_communities, latest as reddit_latest
 
-DEFAULT_DATA = Path(__file__).resolve().parent / "data"
+APP_DIRECTORY = Path(__file__).resolve().parent
+DEFAULT_DATA = APP_DIRECTORY / "data"
+APP_VERSION = (APP_DIRECTORY / "VERSION").read_text(encoding="utf-8").strip()
 INTEGER_OPTIONS = {
     "threshold": (0, 100), "target_max": (5, 10), "scan_hours": (1, 24),
     "retention_days": (7, 365), "storage_mb": (50, 5000),
@@ -108,7 +110,7 @@ def create_app(directory=None):
     @app.context_processor
     def layout():
         return dict(topics=TOPICS, sources=SOURCES, csrf=session.get("csrf"),
-                    radar_auth_enabled=auth_enabled)
+                    radar_auth_enabled=auth_enabled, app_version=APP_VERSION)
 
     @app.before_request
     def protect():

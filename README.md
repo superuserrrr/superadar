@@ -1,6 +1,6 @@
-# SuperRadar 0.1.2
+# SuperRadar
 
-Periódico personal para Synology DS224+, con ocho temáticas, edición diaria, aprendizaje local, lectura integrada y biblioteca. [Decisiones de proyecto](AGENTS.md).
+Periódico personal para Synology DS224+, con ocho temáticas, edición diaria, aprendizaje local, lectura integrada y biblioteca. [Versión](VERSION) · [Decisiones de proyecto](AGENTS.md).
 
 ## Instalar en Synology
 
@@ -12,6 +12,12 @@ El Compose usa `cpu_shares: 256` para priorizar SuperRadar durante la contenció
 4. Si configuraste la IP LAN, accede desde Safari a `http://IP-LAN-DEL-NAS:8787`. Usa el acceso directo dentro de la red privada y mantén el puerto sin redirección en el router. Si tienes un proxy HTTPS en DSM, puedes activar `RADAR_SECURE_COOKIE=1`. En iPhone puedes añadir la página a la pantalla de inicio desde el menú Compartir de Safari.
 
 Compose crea el volumen `radar-data`. Para actualizar, conserva el proyecto y vuelve a construirlo. Evita la opción de eliminación de volúmenes durante una actualización. La base permite usar la copia en línea de SQLite o respaldar todo el volumen con el servicio detenido.
+
+### Actualizar con una imagen importada
+
+1. Importa el archivo de imagen en **Container Manager → Imagen → Añadir desde archivo**.
+2. En el YAML de tu proyecto existente, sustituye el bloque `build:` por `image: superradar:<versión>`, usando la etiqueta importada. Conserva el nombre del proyecto, la configuración de red y el volumen `radar-data:/app/data`.
+3. Aplica la configuración desde Container Manager y comprueba la versión en el pie de página. Para entrar directamente, usa `RADAR_AUTH_ENABLED: "0"` en el entorno del contenedor.
 
 ### Entrar directamente desde la red privada
 

@@ -31,7 +31,7 @@
   </main>
   {% if session.authenticated or not radar_auth_enabled %}
   <footer>
-    <span>SuperRadar <small>0.1.2</small></span>
+    <span>SuperRadar <small>{{ app_version }}</small></span>
     {% if radar_auth_enabled %}
     <form method="post" action="{{ url_for('logout') }}">
       <input type="hidden" name="csrf" value="{{ csrf }}"><button class="text-button">Cerrar sesión</button>
