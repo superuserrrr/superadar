@@ -6,7 +6,7 @@ SuperRadar es el periódico digital personal de Superuser1. El destino de produc
 
 - Estética editorial minimalista inspirada en Ubuntu, GNOME y Linux moderno. Usa Ubuntu y Ubuntu Mono servidas desde el propio contenedor, con sus licencias.
 - Usa una taza de café pixelada a la izquierda de la marca y VT323 servida localmente solo para el nombre SuperRadar. Mantén los paneles de bordes rectos y la navegación en Ubuntu Mono.
-- Mantén el naranja #FF7900, negro grafito #111318, gris carbón #20242B y blanco frío #F4F5F7. Usa el modo claro u oscuro del sistema.
+- Mantén el naranja #FF7900, negro grafito #111318, gris carbón #20242B y blanco frío #F4F5F7. Sigue el tema del sistema por defecto y permite elegir claro u oscuro desde la cabecera. Guarda la elección en el navegador.
 - Prioriza escritorio en macOS, con navegación táctil, una columna de lectura y adaptación completa a iPhone. Mantén una edición finita, sin publicidad propia, seguimiento comercial ni desplazamiento infinito.
 - Conserva la lectura integrada, la biblioteca, el historial y la explicación de relevancia. El lector conserva la posición y ofrece el texto facilitado por la fuente, identificado como extracto cuando corresponda.
 

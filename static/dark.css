@@ -1,0 +1,13 @@
+:root {
+  color-scheme: dark;
+  --canvas: var(--graphite);
+  --paper: var(--charcoal);
+  --ink: var(--cold-white);
+  --muted: #b4bcc9;
+  --line: #48505c;
+  --accent-text: #ffa65a;
+  --selected: #38281d;
+  --shadow: #0a0c10;
+  --market-up: #84d9a8;
+  --market-down: #ff9a9f;
+}

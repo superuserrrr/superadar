@@ -27,6 +27,8 @@ El modo opcional con `RADAR_AUTH_ENABLED=1` usa el usuario `radar` y la contrase
 
 ## Cómo funciona
 
+Elige **Claro**, **Oscuro** o **Sistema** en el selector **Tema** de la barra superior. SuperRadar recuerda tu elección en cada navegador.
+
 **Mi edición** muestra las noticias pendientes del día y su recuento por temática. Usa **Marcar como leído y volver** al final de la lectura. Puedes incluir las leídas en cualquier momento y consultarlas en **Historial**. El lector recuerda el tamaño de letra en el navegador y su enlace de vuelta recupera el filtro desde el que abriste la publicación.
 
 En **Mi edición**, los movimientos de mercado aparecen a partir de ±5 %. Bitcoin se compara con las últimas 24 horas usando CoinGecko. Nvidia (NVDA), AMD, Microsoft (MSFT), Alphabet (GOOGL), Broadcom (AVGO) y Palantir (PLTR) se comparan con el cierre anterior usando Nasdaq. Los avisos se comprueban en cada escaneo y muestran la fecha del dato.

@@ -8,6 +8,8 @@
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='icon.png') }}">
   <link rel="apple-touch-icon" href="{{ url_for('static', filename='icon.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+  <link id="dark-styles" rel="stylesheet" href="{{ url_for('static', filename='dark.css') }}" media="(prefers-color-scheme: dark)">
+  <script src="{{ url_for('static', filename='theme.js') }}"></script>
   <script defer src="{{ url_for('static', filename='reader.js') }}"></script>
 </head>
 <body>
@@ -15,6 +17,14 @@
   <header class="top">
     <div class="top-inner">
       <a class="brand" href="{{ url_for('listing') }}"><img class="mark" src="{{ url_for('static', filename='pixel-cup.png') }}" width="36" height="36" alt="">Super<span>Radar</span></a>
+      <label class="theme-control" hidden>
+        <span>Tema</span>
+        <select id="theme-select">
+          <option value="system">Sistema</option>
+          <option value="light">Claro</option>
+          <option value="dark">Oscuro</option>
+        </select>
+      </label>
       {% if session.authenticated or not radar_auth_enabled %}
       <nav aria-label="Navegación principal">
         <a href="{{ url_for('listing') }}" {% if section == 'edicion' or article %}aria-current="page"{% endif %}>Mi edición</a>
