@@ -14,7 +14,7 @@
   "timezone": "Europe/Madrid",
   "weights": {"affinity": 30, "impact": 25, "reliability": 20, "utility": 15, "community": 5, "freshness": 5},
   "topics": {
-    "apple": {"name": "iOS y macOS", "keywords": ["ios", "macos", "iphone", "ipad", "productividad", "utilidad", "atajos", "shortcuts", "open source", "app store", "aplicaciones", "automatización"]},
+    "apple": {"name": "iOS y macOS", "keywords": ["ios", "macos", "iphone", "macbook", "macbook air", "macbook pro", "mac mini", "mac studio", "imac", "mac pro", "ipad", "productividad", "utilidad", "atajos", "shortcuts", "open source", "app store", "aplicaciones", "automatización"]},
     "ai": {"name": "Inteligencia artificial", "keywords": ["inteligencia artificial", "chatgpt", "claude", "gemini", "agente", "agents", "automatización", "openai", "ollama", "llm", "inferencia", "modelo local", "codex"]},
     "bitcoin": {"name": "Bitcoin", "keywords": ["bitcoin", "lightning network", "autocustodia", "minería", "wallet", "adopción institucional", "reserva estratégica", "bip", "bitcoin core", "seguridad de la red", "satoshi"]},
     "tax": {"name": "Fiscalidad española", "keywords": ["irpf", "agencia tributaria", "fiscalidad", "deducción", "tributario", "impuesto", "renta", "alquiler", "autónomos", "criptomonedas", "cataluña", "inversiones", "retenciones", "iva"]},

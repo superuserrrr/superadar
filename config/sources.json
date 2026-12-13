@@ -1,5 +1,8 @@
 [
   {"id": "applesfera", "name": "Applesfera", "topics": ["apple"], "language": "es", "quality": 84, "official": false, "discover": true, "url": "https://www.applesfera.com/tag/aplicaciones/rss2.xml"},
+  {"id": "applesfera-iphone", "name": "Applesfera · iPhone", "topics": ["apple"], "language": "es", "quality": 86, "official": false, "discover": false, "hardware": true, "url": "https://www.applesfera.com/categoria/iphone/rss2.xml"},
+  {"id": "applesfera-mac", "name": "Applesfera · Mac", "topics": ["apple"], "language": "es", "quality": 86, "official": false, "discover": false, "hardware": true, "url": "https://www.applesfera.com/tag/mac/rss2.xml"},
+  {"id": "xataka-macbook", "name": "Xataka · MacBook", "topics": ["apple"], "language": "es", "quality": 86, "official": false, "discover": true, "hardware": true, "url": "https://www.xataka.com/tag/macbook/rss2.xml"},
   {"id": "apple-news", "name": "Apple Newsroom", "topics": ["apple"], "language": "es", "quality": 98, "official": true, "discover": false, "url": "https://www.apple.com/es/newsroom/rss-feed.rss"},
   {"id": "apple-dev", "name": "Apple Developer", "topics": ["apple"], "language": "en", "quality": 98, "official": true, "discover": false, "url": "https://developer.apple.com/news/rss/"},
   {"id": "genbeta", "name": "Genbeta", "topics": ["apple"], "language": "es", "quality": 82, "official": false, "discover": true, "url": "https://www.genbeta.com/feedburner.xml"},

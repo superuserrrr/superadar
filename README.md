@@ -20,7 +20,13 @@ Compose crea el volumen `radar-data`. Para actualizar, conserva el proyecto y vu
 - El lector utiliza el texto entregado por RSS o Atom, con enlace a la publicación original. Las traducciones se generan en CPU dentro del contenedor. La instalación del modelo requiere Internet al construir la imagen. Puedes usar `ENABLE_TRANSLATION=0` y desactivar las fuentes oficiales extranjeras en Ajustes si quieres la imagen reducida.
 - Los ajustes de umbral, intervalo, retención, presupuesto, aprendizaje, temas, palabras y bloqueos se guardan en SQLite. El presupuesto de almacenamiento se aplica a los datos editoriales. Las publicaciones de la biblioteca se protegen aunque superen ese presupuesto.
 - El catálogo lee RSS y Atom, incluidas las publicaciones del canal oficial de OpenAI en YouTube. Se pueden añadir otros canales editando `config/sources.json` con su identificador de canal. Esta conexión usa feeds públicos gratuitos y enlaces directos a los vídeos.
-- Las suscripciones de la cuenta de YouTube requieren autorización de Google. Antes de activar la API oficial de Reddit necesitamos que Reddit apruebe el acceso y que la retención respete la retirada de publicaciones de la plataforma, incluida la biblioteca local. SuperRadar no necesita contraseñas de estas cuentas.
+- Las suscripciones de la cuenta de YouTube requieren autorización de Google. El catálogo añade canales temáticos de iPhone, Mac y MacBook y prioriza cobertura de lanzamientos, análisis, rendimiento y soporte.
+
+### Consultar Reddit
+
+Abre **Ajustes → Fuentes → Ver comunidades de Reddit**. La vista consulta comunidades públicas en directo y muestra enlaces. Las publicaciones de Reddit se mantienen fuera del almacenamiento local, la edición diaria y la biblioteca.
+
+Una vez que Reddit apruebe tu aplicación confidencial para acceso de solo lectura y admita el flujo OAuth `client_credentials`, configura `RADAR_REDDIT_CLIENT_ID`, `RADAR_REDDIT_CLIENT_SECRET`, `RADAR_REDDIT_USER_AGENT` y `RADAR_REDDIT_COMMUNITIES` en el `.env` privado del NAS. Usa nombres de comunidades separados por comas, sin `r/`, y el agente de usuario de tu aplicación. Ejecuta el script de actualización para aplicar estos valores. [Requisitos de acceso de Reddit](https://support.reddithelp.com/hc/en-us/articles/16160319875092-Reddit-Data-API-Wiki)
 
 ## Desarrollo y comprobaciones
 
@@ -72,6 +78,6 @@ Este procedimiento conserva el proyecto y sus datos. Usa SSH desde la red local 
      superradar /volume1/docker/superradar/.env
    ```
 
-6. Comprueba la edición y la biblioteca desde el navegador. Luego puedes poner ese mismo comando en **DSM → Panel de control → Programador de tareas → Crear → Tarea programada → Script definido por el usuario**. Por ejemplo, ejecútalo una vez al día con la misma cuenta. Se reconstruye solo al detectar una revisión nueva o si queda una actualización pendiente de verificar.
+6. Comprueba la edición y la biblioteca desde el navegador. Luego puedes poner ese mismo comando en **DSM → Panel de control → Programador de tareas → Crear → Tarea programada → Script definido por el usuario**. Por ejemplo, ejecútalo una vez al día con la misma cuenta. Se reconstruye al detectar una revisión nueva, un cambio en el archivo `.env` o una actualización pendiente de verificar.
 
 La primera actualización usa la carpeta clonada como contexto para Docker. Conserva la carpeta original para el `.env` y usa el script para las actualizaciones siguientes. El volumen se conserva al mantener el mismo nombre de proyecto. El script valida Compose y termina la construcción antes de reemplazar el contenedor. La recreación puede producir un corte breve.

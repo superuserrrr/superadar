@@ -16,6 +16,8 @@ from waitress import serve
 from engine import (DAY, PROFILE, REACTIONS, SOURCES, TOPICS, Store, date_of_edition, feedback,
                     preferences, scheduler, settings, similar)
 
+from reddit import communities as reddit_communities, latest as reddit_latest
+
 DEFAULT_DATA = Path(__file__).resolve().parent / "data"
 INTEGER_OPTIONS = {
     "threshold": (0, 100), "target_max": (5, 10), "scan_hours": (1, 24),
@@ -201,6 +203,24 @@ def create_app(directory=None):
                         quality="Valoración de la fuente guardada.")
         flash(messages[action])
         return redirect(url_for("reader", article_id=article_id), 303)
+
+    @app.get("/fuentes/reddit")
+    def reddit():
+        names = reddit_communities(os.environ.get("RADAR_REDDIT_COMMUNITIES", ""))
+        credentials = [os.environ.get(f"RADAR_REDDIT_{key}", "")
+                       for key in ("CLIENT_ID", "CLIENT_SECRET", "USER_AGENT")]
+        configured = bool(names) and all(credentials)
+        community = request.args.get("comunidad", names[0] if names else "")
+        if configured and community not in names:
+            abort(404)
+        posts, error = [], None
+        if configured:
+            try:
+                posts = reddit_latest(community, *credentials)
+            except (OSError, KeyError, ValueError, TypeError):
+                error = "No se pudo consultar Reddit. Revisa la autorización de la API y vuelve a intentarlo."
+        return render_template("reddit.html", configured=configured, communities=names,
+                               community=community, posts=posts, error=error)
 
     @app.get("/ajustes")
     def options():

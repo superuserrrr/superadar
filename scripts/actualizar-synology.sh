@@ -32,7 +32,7 @@ export GIT_TERMINAL_PROMPT=0
 git pull --ff-only
 revision=$(git rev-parse HEAD)
 marker="$git_dir/synology-deployed-$project"
-if [ -f "$marker" ] && [ "$(cat "$marker")" = "$revision" ]; then
+if [ -f "$marker" ] && [ "$(cat "$marker")" = "$revision" ] && [ ! "$env_file" -nt "$marker" ]; then
     echo "SuperRadar ya está en la revisión $revision."
     exit 0
 fi

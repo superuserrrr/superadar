@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Reddit · SuperRadar{% endblock %}
+{% block content %}
+  <div class="masthead edition-masthead"><h1>Reddit</h1></div>
+  <div class="panel">
+    {% if not configured %}
+    <p>Configura el cliente autorizado y las comunidades en el archivo <code>.env</code> del NAS.</p>
+    {% else %}
+    <nav class="controls" aria-label="Comunidades de Reddit">
+      {% for name in communities %}
+      <a href="{{ url_for('reddit', comunidad=name) }}"{% if name == community %} aria-current="true"{% endif %}>r/{{ name }}</a>
+      {% endfor %}
+    </nav>
+    {% if error %}<p role="status" class="notice">{{ error }}</p>{% endif %}
+    {% if posts %}
+    <ul class="source-list">
+      {% for post in posts %}<li><a href="{{ post.url }}" rel="noreferrer">{{ post.title }}</a></li>{% endfor %}
+    </ul>
+    {% elif not error %}<p>Esta comunidad no devolvió publicaciones recientes.</p>{% endif %}
+    {% endif %}
+  </div>
+{% endblock %}

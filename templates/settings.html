@@ -51,6 +51,7 @@
     </form>
   </div>
   {% if config.translator_error %}<p role="status" class="notice">{{ config.translator_error }}</p>{% endif %}
+  <p><a href="{{ url_for('reddit') }}">Ver comunidades de Reddit ↗</a></p>
   <ul class="source-list">
   {% for key, source in sources.items() %}
   {% set info = state.get(key) %}

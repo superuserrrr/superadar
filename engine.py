@@ -161,6 +161,13 @@ def nuclear_milestone(tokens):
 def rank(article, source, config, learned, now):
     title = f" {' '.join(words(article['title']))} "
     text = f" {' '.join(words(article['title'] + ' ' + article['summary']))} "
+    hardware_coverage = source.get("hardware") and any(contains(title, term) for term in (
+        "presenta", "lanzamiento", "análisis", "review", "comparativa", "a prueba",
+        "batería", "autonomía", "rendimiento", "reparación", "seguridad",
+        "actualización", "retirada", "precio oficial", "disponibilidad",
+    ))
+    if source.get("hardware") and not hardware_coverage:
+        return None
     flags = sum(contains(title, word) for word in
                 ("patrocinado", "sponsored", "no vas a creer", "se dispara", "no te lo pierdas", "grand slam"))
     rumor = any(contains(title, word) for word in ("rumor", "filtración", "leak", "rumour"))
@@ -191,7 +198,7 @@ def rank(article, source, config, learned, now):
     adjustment = max(-20, min(20, topic_weights[topic] * 0.5
                               + sum(keyword_weights[word] for word in keywords) * 0.3))
     official = source["official"]
-    evidence = any(contains(text, word) for word in (
+    evidence = hardware_coverage or any(contains(text, word) for word in (
         "publica", "ley", "decreto", "reglamento", "vulnerabilidad", "seguridad",
         "releases", "release", "fix", "security", "updates", "actualización",
         "lanzamiento", "compatible", "introduces", "resultados", "nuevas funciones",
