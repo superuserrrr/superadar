@@ -17,7 +17,7 @@
         <button class="primary">{{ 'Quitar de la biblioteca' if article.saved else 'Guardar' }}</button>
       </form>
       {% if not article.read_at %}
-      <form method="post" action="{{ url_for('article_action', article_id=article.id, action='read') }}">
+      <form id="mark-read" method="post" action="{{ url_for('article_action', article_id=article.id, action='read') }}">
         <input type="hidden" name="csrf" value="{{ csrf }}"><button>Marcar como leído</button>
       </form>
       {% endif %}
@@ -29,6 +29,9 @@
       {% for paragraph in article.body.split('\n\n') if paragraph %}<p>{{ paragraph }}</p>{% endfor %}
     </div>
     <p class="original">{% if not article.body %}La fuente solo facilita el titular. {% elif not article.full_text %}Extracto facilitado por la fuente. {% endif %}<a href="{{ article.url }}" rel="noreferrer">{{ 'Abrir vía Google Noticias' if sources.get(article.source, {}).get('publisher_host') else 'Abrir en la fuente' }} ↗</a></p>
+    {% if not article.read_at %}
+    <p class="original"><button form="mark-read" name="volver" value="edicion">Marcar como leído y volver</button></p>
+    {% endif %}
     {% if related %}
     <details class="panel why">
       <summary>Otras fuentes sobre esta noticia</summary>

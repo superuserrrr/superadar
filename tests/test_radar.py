@@ -183,6 +183,40 @@ class DefensiveChecks(unittest.TestCase):
             self.assertIn(b"Acceso directo", client.get("/biblioteca").data)
             self.assertFalse((Path(location) / "access.txt").exists())
 
+    def test_today_hides_read_articles_and_preserves_history_and_library(self):
+        with tempfile.TemporaryDirectory() as location, patch.dict(os.environ, {"RADAR_AUTH_ENABLED": "0"}):
+            app = create_app(location)
+            client = app.test_client()
+            now = int(time.time())
+            previous = now - 86400
+            with app.extensions["radar_store"].connect() as db:
+                archived = article(db, "https://example.com/archive", "Edición anterior", previous)
+                save_edition(db, previous, settings(db))
+                db.execute("UPDATE article SET read_at=? WHERE id=?", (previous, archived))
+                entry = article(db, "https://example.com/saved", "Lectura guardada", now, saved=True)
+                pending = article(db, "https://example.com/pending", "Publicación pendiente", now)
+                save_edition(db, now, settings(db))
+
+            self.assertIn("Lectura guardada", client.get("/").get_data(as_text=True))
+            reader = client.get(f"/leer/{entry}").get_data(as_text=True)
+            self.assertIn("Marcar como leído y volver", reader)
+            with client.session_transaction() as browser:
+                csrf = browser["csrf"]
+
+            finished = client.post(f"/leer/{entry}/read", data={"csrf": csrf, "volver": "edicion"},
+                                   follow_redirects=True).get_data(as_text=True)
+            self.assertNotIn("Lectura guardada", finished)
+            self.assertIn("Publicación pendiente", finished)
+            self.assertIn("Incluir leídas", finished)
+            for url in ("/?leidas=1", "/biblioteca", "/historial"):
+                with self.subTest(url=url):
+                    self.assertIn("Lectura guardada", client.get(url).get_data(as_text=True))
+            archive = client.get(f"/?dia={date_of_edition(previous)}").get_data(as_text=True)
+            self.assertIn("Edición anterior", archive)
+
+            client.post(f"/leer/{pending}/read", data={"csrf": csrf})
+            self.assertIn("Estás al día", client.get("/").get_data(as_text=True))
+
     def test_youtube_atom_description(self):
         payload = b'''<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
           <entry><title>OpenAI</title><published>2026-12-13T10:00:00Z</published>

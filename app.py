@@ -142,11 +142,14 @@ def create_app(directory=None):
         topic = request.args.get("tema", "")
         if topic and topic not in TOPICS:
             abort(404)
+        include_read = request.args.get("leidas") == "1"
         now = int(time.time())
         with store.connect() as db:
             config = settings(db)
             edition_day = date_of_edition(now)
             day = request.args.get("dia", edition_day)
+            current_edition = section == "edicion" and day == edition_day
+            read_count = 0
             days = [row[0] for row in db.execute("SELECT day FROM editions ORDER BY day DESC LIMIT 90")]
             if section == "edicion":
                 if day != edition_day and day not in days:
@@ -157,6 +160,10 @@ def create_app(directory=None):
                     AND (?='' OR a.topic=?) ORDER BY e.position
                 """
                 rows = db.execute(query, (day, topic, topic)).fetchall()
+                if current_edition:
+                    read_count = sum(row["read_at"] is not None for row in rows)
+                    if not include_read:
+                        rows = [row for row in rows if row["read_at"] is None]
                 more = False
             else:
                 clause, order = ("saved", "published") if section == "biblioteca" else ("read_at IS NOT NULL", "read_at")
@@ -168,7 +175,8 @@ def create_app(directory=None):
                 rows = rows[:30]
         market_alerts = config.get("market_alerts", []) if now - config.get("last_scan", 0) <= 6 * 3600 else []
         return render_template("listing.html", section=section, rows=rows, day=day, days=days, topic=topic,
-                               edition_day=edition_day, market_alerts=market_alerts,
+                               current_edition=current_edition, include_read=include_read,
+                               read_count=read_count, market_alerts=market_alerts,
                                config=config, page=page if section != "edicion" else 1, more=more)
 
     @app.get("/leer/<int:article_id>")
@@ -208,11 +216,14 @@ def create_app(directory=None):
         if day and action in {"more", "less", "quality"}:
             topic = request.form.get("tema")
             return redirect(url_for("listing", dia=day, tema=topic or None,
+                                    leidas="1" if request.form.get("leidas") == "1" else None,
                                     _anchor=f"valoracion-{article_id}"), 303)
         messages = dict(saved="Guardado en tu biblioteca.", unsave="Retirado de la biblioteca.",
                         read="Marcado como leído.", more="Preferencia guardada.", less="Preferencia guardada.",
                         quality="Valoración de la fuente guardada.")
         flash(messages[action])
+        if action == "read" and request.form.get("volver") == "edicion":
+            return redirect(url_for("listing"), 303)
         return redirect(url_for("reader", article_id=article_id), 303)
 
     @app.get("/fuentes/reddit")

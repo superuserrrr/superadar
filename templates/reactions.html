@@ -1,9 +1,10 @@
-{% macro reactions(article, day=none, topic=none) %}
+{% macro reactions(article, day=none, topic=none, include_read=false) %}
 <div class="reactions" role="group" aria-label="Valorar publicación" id="valoracion-{{ article.id }}">
   {% for action, icon, label in [('more', '+', 'Me interesa'), ('less', '−', 'No me interesa'), ('quality', '!', 'Poca calidad')] %}
   <form method="post" action="{{ url_for('article_action', article_id=article.id, action=action) }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     {% if day %}<input type="hidden" name="edicion" value="{{ day }}"><input type="hidden" name="tema" value="{{ topic }}">{% endif %}
+    {% if include_read %}<input type="hidden" name="leidas" value="1">{% endif %}
     <button aria-pressed="{{ 'true' if article.reaction == action else 'false' }}"><span aria-hidden="true">{{ icon }}</span>{{ label }}</button>
   </form>
   {% endfor %}

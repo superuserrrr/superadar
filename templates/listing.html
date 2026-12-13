@@ -13,12 +13,21 @@
     </div>
     {% if section == 'edicion' %}
     <div class="edition-meta">
-      <span>{{ rows|length }} {{ 'publicación' if rows|length == 1 else 'publicaciones' }}</span>
+      <span>
+        {% if current_edition and not include_read %}
+          {{ rows|length }} {{ 'pendiente' if rows|length == 1 else 'pendientes' }}
+        {% else %}
+          {{ rows|length }} {{ 'publicación' if rows|length == 1 else 'publicaciones' }}
+        {% endif %}
+        {% if current_edition and read_count %}
+          · <a href="{{ url_for('listing', dia=day, tema=topic or none, leidas=none if include_read else '1') }}">{{ 'Ocultar leídas' if include_read else 'Incluir leídas' }}</a>
+        {% endif %}
+      </span>
       {% if config.last_scan %}<span>Último escaneo · {{ config.last_scan|fecha }}</span>{% endif %}
     </div>
     {% endif %}
   </div>
-  {% if section == 'edicion' and day == edition_day and market_alerts %}
+  {% if current_edition and market_alerts %}
   <section class="market-moves" aria-labelledby="market-heading">
     <h2 id="market-heading">Movimientos de mercado</h2>
     <ul>
@@ -36,9 +45,9 @@
         <summary>Temáticas <span>{{ topics[topic].name if topic else 'Todas' }}</span></summary>
         <nav class="topic-nav" aria-label="Temáticas">
           <h2>Temáticas</h2>
-          <a href="{{ url_for('listing', section=section, dia=day if section == 'edicion' else none) }}" {% if not topic %}aria-current="true"{% endif %}>Todas</a>
+          <a href="{{ url_for('listing', section=section, dia=day if section == 'edicion' else none, leidas='1' if current_edition and include_read else none) }}" {% if not topic %}aria-current="true"{% endif %}>Todas</a>
           {% for key, info in topics.items() %}
-          <a href="{{ url_for('listing', section=section, tema=key, dia=day if section == 'edicion' else none) }}" {% if topic == key %}aria-current="true"{% endif %}>{{ info.name }}</a>
+          <a href="{{ url_for('listing', section=section, tema=key, dia=day if section == 'edicion' else none, leidas='1' if current_edition and include_read else none) }}" {% if topic == key %}aria-current="true"{% endif %}>{{ info.name }}</a>
           {% endfor %}
         </nav>
       </details>
@@ -60,11 +69,14 @@
         <h2><a href="{{ url_for('reader', article_id=article.id) }}">{{ article.title }}</a></h2>
         {% if article.summary %}<p>{{ article.summary|truncate(225, true, '…') }}</p>{% endif %}
         <div class="story-byline"><span>{{ sources.get(article.source, {}).get('name', article.source) }}</span><span>{{ article.published|fecha }}</span><span title="Puntuación editorial">{{ article.score|round|int }}/100</span></div>
-        {% if section == 'edicion' %}{{ reactions(article, day, topic) }}{% endif %}
+        {% if section == 'edicion' %}{{ reactions(article, day, topic, current_edition and include_read) }}{% endif %}
       </article>
       {% else %}
       <div class="empty">
-        {% if section == 'edicion' %}
+        {% if current_edition and read_count %}
+          <h2>{{ 'Estás al día en esta temática' if topic else 'Estás al día' }}</h2>
+          <p>Vuelve a las noticias leídas desde <a href="{{ url_for('listing', section='historial', tema=topic or none) }}">Historial</a>.</p>
+        {% elif section == 'edicion' %}
           <h2>{{ 'Esta temática no tiene publicaciones en la edición' if topic else 'La edición todavía está vacía' }}</h2>
           <p>{{ 'La selección solo incluye publicaciones que superan tu filtro editorial.' if config.last_scan else 'La primera edición se prepara tras el escaneo inicial.' }}</p>
           {% if not topic %}<a href="{{ url_for('options') }}#fuentes">Ver estado de las fuentes</a>{% endif %}
