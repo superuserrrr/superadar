@@ -1,0 +1,281 @@
+"""SuperRadar web interface and single-process scheduler."""
+import hmac
+import json
+import logging
+import os
+import secrets
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
+from waitress import serve
+
+from engine import (DAY, PROFILE, REACTIONS, SOURCES, TOPICS, Store, date_of_edition, feedback,
+                    preferences, scheduler, settings, similar)
+
+DEFAULT_DATA = Path(__file__).resolve().parent / "data"
+INTEGER_OPTIONS = {
+    "threshold": (0, 100), "target_max": (5, 10), "scan_hours": (1, 24),
+    "retention_days": (7, 365), "storage_mb": (50, 5000),
+}
+BOOLEAN_OPTIONS = ("learning", "cleanup", "foreign_official")
+SECTIONS = {"edicion", "biblioteca", "historial"}
+
+
+def local_password(directory):
+    configured = os.environ.get("RADAR_PASSWORD")
+    if configured:
+        return configured
+    path = directory / "access.txt"
+    try:
+        descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        return path.read_text().strip()
+    password = secrets.token_urlsafe(24)
+    with os.fdopen(descriptor, "w") as file:
+        file.write(password + "\n")
+    return password
+
+
+def create_app(directory=None):
+    data = Path(directory or os.environ.get("RADAR_DATA", DEFAULT_DATA))
+    data.mkdir(mode=0o700, parents=True, exist_ok=True)
+    password = local_password(data)
+    username = os.environ.get("RADAR_USERNAME", "radar")
+    store = Store(data / "superradar.db")
+    wakeup = threading.Event()
+    auth_lock = threading.Lock()
+    failures = []
+    app = Flask(__name__)
+    app.config.update(
+        SECRET_KEY=hmac.digest(password.encode(), b"superradar-session:" + username.encode(), "sha256"),
+        MAX_CONTENT_LENGTH=64_000,
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Strict",
+        SESSION_COOKIE_SECURE=os.environ.get("RADAR_SECURE_COOKIE") == "1",
+        PERMANENT_SESSION_LIFETIME=86400 * 7,
+    )
+    app.extensions.update(radar_store=store, radar_wakeup=wakeup)
+
+    @app.context_processor
+    def layout():
+        return dict(topics=TOPICS, sources=SOURCES, csrf=session.get("csrf"))
+
+    @app.before_request
+    def protect():
+        if request.endpoint in {"health", "static"}:
+            return None
+        if request.method == "POST":
+            supplied = request.form.get("csrf", "")
+            if not session.get("csrf") or not hmac.compare_digest(supplied.encode(), session["csrf"].encode()):
+                abort(403)
+        if request.endpoint != "login" and not session.get("authenticated"):
+            return redirect(url_for("login"))
+        return None
+
+    @app.after_request
+    def security(response):
+        if request.endpoint != "static":
+            response.headers["Cache-Control"] = "no-store"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
+            "img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+        )
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    @app.get("/healthz")
+    def health():
+        with store.connect() as db:
+            db.execute("SELECT COUNT(*) FROM editions").fetchone()
+        return "ok"
+
+    @app.route("/acceso", methods=["GET", "POST"])
+    def login():
+        session.setdefault("csrf", secrets.token_urlsafe(24))
+        error = None
+        status = 200
+        if request.method == "POST":
+            now = time.monotonic()
+            with auth_lock:
+                failures[:] = [stamp for stamp in failures if stamp > now - 60]
+                if len(failures) >= 10:
+                    error, status = "Espera un minuto antes de volver a intentarlo.", 429
+                else:
+                    valid_user = hmac.compare_digest(request.form.get("username", "").encode(), username.encode())
+                    valid_password = hmac.compare_digest(request.form.get("password", "").encode(), password.encode())
+                    if valid_user and valid_password:
+                        session.clear()
+                        session.update(authenticated=True, csrf=secrets.token_urlsafe(24), permanent=True)
+                        return redirect(url_for("listing"))
+                    failures.append(now)
+                    error, status = "Comprueba el usuario y la contraseña.", 401
+        if session.get("authenticated") and request.method == "GET":
+            return redirect(url_for("listing"))
+        return render_template("login.html", error=error), status
+
+    @app.post("/salir")
+    def logout():
+        session.clear()
+        return redirect(url_for("login"))
+
+    @app.get("/")
+    @app.get("/<section>")
+    def listing(section="edicion"):
+        if section not in SECTIONS:
+            abort(404)
+        topic = request.args.get("tema", "")
+        if topic and topic not in TOPICS:
+            abort(404)
+        now = int(time.time())
+        with store.connect() as db:
+            config = settings(db)
+            edition_day = date_of_edition(now)
+            day = request.args.get("dia", edition_day)
+            days = [row[0] for row in db.execute("SELECT day FROM editions ORDER BY day DESC LIMIT 90")]
+            if section == "edicion":
+                if day != edition_day and day not in days:
+                    abort(404)
+                query = """
+                    SELECT a.*, e.discovery FROM edition_article e JOIN article a ON a.id=e.article
+                    WHERE e.day=? AND (NOT EXISTS (SELECT 1 FROM source_state s WHERE s.source=a.source AND blocked))
+                    AND (?='' OR a.topic=?) ORDER BY e.position
+                """
+                rows = db.execute(query, (day, topic, topic)).fetchall()
+                more = False
+            else:
+                clause, order = ("saved", "published") if section == "biblioteca" else ("read_at IS NOT NULL", "read_at")
+                page = max(1, min(1000, request.args.get("pagina", 1, type=int)))
+                rows = db.execute(
+                    f"SELECT *, 0 AS discovery FROM article WHERE {clause} AND (?='' OR topic=?) "
+                    f"ORDER BY {order} DESC LIMIT 31 OFFSET ?", (topic, topic, (page - 1) * 30)).fetchall()
+                more = len(rows) > 30
+                rows = rows[:30]
+        return render_template("listing.html", section=section, rows=rows, day=day, days=days, topic=topic,
+                               config=config, page=page if section != "edicion" else 1, more=more)
+
+    @app.get("/leer/<int:article_id>")
+    def reader(article_id):
+        with store.connect() as db:
+            article = db.execute("SELECT * FROM article WHERE id=?", (article_id,)).fetchone()
+            if article is None:
+                abort(404)
+            nearby = db.execute("""
+                SELECT a.* FROM article a WHERE id != ? AND source != ? AND topic=?
+                AND published BETWEEN ? AND ?
+                AND NOT EXISTS (SELECT 1 FROM source_state s WHERE s.source=a.source AND blocked)
+                ORDER BY score DESC
+            """, (article_id, article["source"], article["topic"], article["published"] - 4 * DAY,
+                  article["published"] + 4 * DAY))
+            related = [other for other in nearby if similar(article, other)][:3]
+        return render_template("reader.html", article=article,
+                               minutes=max(1, (len(article["body"].split()) + 219) // 220),
+                               related=related)
+
+    @app.post("/leer/<int:article_id>/<action>")
+    def article_action(article_id, action):
+        if action not in {*REACTIONS, "unsave", "resume"}:
+            abort(404)
+        with store.connect() as db:
+            article = db.execute("SELECT * FROM article WHERE id=?", (article_id,)).fetchone()
+            if article is None:
+                abort(404)
+            if action == "resume":
+                position = request.form.get("position", type=int)
+                if position is None or not 0 <= position <= 100:
+                    abort(400)
+                db.execute("UPDATE article SET resume=? WHERE id=?", (position, article_id))
+                return "", 204
+            feedback(db, article, action, int(time.time()), settings(db)["learning"])
+        day = request.form.get("edicion")
+        if day and action in {"more", "less", "quality"}:
+            topic = request.form.get("tema")
+            return redirect(url_for("listing", dia=day, tema=topic or None,
+                                    _anchor=f"valoracion-{article_id}"), 303)
+        messages = dict(saved="Guardado en tu biblioteca.", unsave="Retirado de la biblioteca.",
+                        read="Marcado como leído.", more="Preferencia guardada.", less="Preferencia guardada.",
+                        quality="Valoración de la fuente guardada.")
+        flash(messages[action])
+        return redirect(url_for("reader", article_id=article_id), 303)
+
+    @app.get("/ajustes")
+    def options():
+        with store.connect() as db:
+            config = settings(db)
+            state = {row["source"]: row for row in db.execute("SELECT * FROM source_state")}
+            learned = preferences(db, int(time.time()))
+            learned_terms = sorted(((word, value) for word, value in learned[1].items() if abs(value) >= 1),
+                                   key=lambda pair: abs(pair[1]), reverse=True)[:12]
+            usage = db.execute("PRAGMA page_count").fetchone()[0] * db.execute("PRAGMA page_size").fetchone()[0]
+        return render_template("settings.html", config=config, state=state, learned=learned,
+                               learned_terms=learned_terms, usage=usage, limits=INTEGER_OPTIONS)
+
+    @app.post("/ajustes/<operation>")
+    def update_options(operation):
+        with store.connect() as db:
+            if operation == "guardar":
+                values = {}
+                for key, (minimum, maximum) in INTEGER_OPTIONS.items():
+                    value = request.form.get(key, type=int)
+                    if value is None or not minimum <= value <= maximum:
+                        abort(400)
+                    values[key] = value
+                values.update({key: key in request.form for key in BOOLEAN_OPTIONS})
+                db.executemany("INSERT OR REPLACE INTO settings VALUES (?, ?)",
+                               [(key, json.dumps(value)) for key, value in values.items()])
+            elif operation == "tema":
+                topic = request.form.get("topic")
+                priority = request.form.get("priority", type=int)
+                if topic not in TOPICS or priority is None or not 0 <= priority <= 100:
+                    abort(400)
+                keywords = [item.strip()[:80] for item in request.form.get("keywords", "").split(",")
+                            if item.strip()][:40]
+                if not keywords:
+                    abort(400)
+                db.execute("INSERT OR REPLACE INTO topic_settings VALUES (?, ?, ?, ?)",
+                           (topic, priority, json.dumps(keywords), request.form.get("excluded", "")[:1000]))
+            elif operation == "fuente":
+                source = request.form.get("source")
+                if source not in SOURCES:
+                    abort(400)
+                db.execute("""
+                    INSERT INTO source_state(source, blocked) VALUES (?, 1)
+                    ON CONFLICT(source) DO UPDATE SET blocked=NOT source_state.blocked
+                """, (source,))
+            elif operation == "escanear":
+                wakeup.set()
+            elif operation == "restablecer":
+                db.execute("DELETE FROM learning")
+            else:
+                abort(404)
+        flash("Escaneo solicitado." if operation == "escanear" else "Cambios guardados.")
+        return redirect(url_for("options"), 303)
+
+    @app.template_filter("fecha")
+    def format_date(value):
+        if not value:
+            return "—"
+        return datetime.fromtimestamp(value, ZoneInfo(PROFILE["timezone"])).strftime("%d/%m/%Y · %H:%M")
+
+    return app
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    application = create_app()
+    stop = threading.Event()
+    worker = threading.Thread(target=scheduler,
+                              args=(application.extensions["radar_store"], application.extensions["radar_wakeup"], stop),
+                              daemon=True)
+    worker.start()
+    try:
+        serve(application, host=os.environ.get("RADAR_HOST", "127.0.0.1"),
+              port=int(os.environ.get("RADAR_INTERNAL_PORT", "8787")), threads=4,
+              channel_timeout=30, max_request_body_size=64000)
+    finally:
+        stop.set()

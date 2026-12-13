@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "reactions.html" import reactions with context %}
+{% block title %}{{ article.title }} · SuperRadar{% endblock %}
+{% block main_class %}reading{% endblock %}
+{% block content %}
+  <a class="back" href="{{ url_for('listing') }}">← Mi edición</a>
+  <article>
+    <header class="reader-head">
+      <p class="eyebrow">{{ topics[article.topic].name }}</p>
+      <h1>{{ article.title }}</h1>
+      <div class="story-byline"><span>{{ sources.get(article.source, {}).get('name', article.source) }}</span><span>{{ article.published|fecha }}</span><span>{{ minutes }} min</span>{% if article.kind != 'Publicación' %}<span>{{ article.kind }}</span>{% endif %}</div>
+      {% if article.translated %}<p class="translation">Traducido en el NAS · {{ article.title_original }}</p>{% endif %}
+    </header>
+    <div class="controls">
+      <form method="post" action="{{ url_for('article_action', article_id=article.id, action='unsave' if article.saved else 'saved') }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="primary">{{ 'Quitar de la biblioteca' if article.saved else 'Guardar' }}</button>
+      </form>
+      {% if not article.read_at %}
+      <form method="post" action="{{ url_for('article_action', article_id=article.id, action='read') }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><button>Marcar como leído</button>
+      </form>
+      {% endif %}
+      <button type="button" id="reading-size" hidden>Aumentar texto</button>
+      {% if article.resume %}<button type="button" id="resume-reading" data-position="{{ article.resume }}" hidden>Continuar leyendo</button>{% endif %}
+    </div>
+    {{ reactions(article) }}
+    <div class="prose" data-resume-url="{{ url_for('article_action', article_id=article.id, action='resume') }}" data-csrf="{{ csrf }}">
+      {% for paragraph in article.body.split('\n\n') if paragraph %}<p>{{ paragraph }}</p>{% endfor %}
+    </div>
+    <p class="original">{% if not article.body %}La fuente solo facilita el titular. {% elif not article.full_text %}Extracto facilitado por la fuente. {% endif %}<a href="{{ article.url }}" rel="noreferrer">Abrir en la fuente ↗</a></p>
+    {% if related %}
+    <details class="panel why">
+      <summary>Otras fuentes sobre esta noticia</summary>
+      <ul>
+        {% for other in related %}
+        <li><a href="{{ url_for('reader', article_id=other.id) }}">{{ other.title }}</a> · {{ sources.get(other.source, {}).get('name', other.source) }}</li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+    <details class="panel why">
+      <summary>Por qué aparece · {{ article.score|round|int }}/100</summary>
+      <p>{{ article.reason }}</p>
+    </details>
+  </article>
+{% endblock %}

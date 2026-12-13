@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Acceso · SuperRadar{% endblock %}
+{% block main_class %}login{% endblock %}
+{% block content %}
+  <h1>Tu periódico personal</h1>
+  <form method="post" class="panel login-form">
+    <h2>Iniciar sesión</h2>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if error %}<p role="alert" class="notice">{{ error }}</p>{% endif %}
+    <label>Usuario <input name="username" autocomplete="username" required></label>
+    <label>Contraseña <input type="password" name="password" autocomplete="current-password" required></label>
+    <button class="primary">Entrar</button>
+  </form>
+{% endblock %}

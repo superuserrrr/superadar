@@ -1,0 +1,42 @@
+# SuperRadar
+
+SuperRadar es el periódico digital personal de Superuser1. El destino de producción es un Synology DS224+ con DSM y Container Manager, accesible de forma privada. La primera base de código de este espacio reconstruye la versión 0.1 a partir de las decisiones del [chat compartido](https://chatgpt.com/share/6b1db488-4be8-83eb-be32-7d5c58b74560). La descarga original de ese chat no estaba disponible.
+
+## Identidad y experiencia
+
+- Estética editorial minimalista inspirada en Ubuntu, GNOME y Linux moderno. Usa Ubuntu y Ubuntu Mono servidas desde el propio contenedor, con sus licencias.
+- Usa una taza de café pixelada a la izquierda de la marca y VT323 servida localmente solo para el nombre SuperRadar. Mantén los paneles de bordes rectos y la navegación en Ubuntu Mono.
+- Mantén el naranja #FF7900, negro grafito #111318, gris carbón #20242B y blanco frío #F4F5F7. Usa el modo claro u oscuro del sistema.
+- Prioriza escritorio en macOS, con navegación táctil, una columna de lectura y adaptación completa a iPhone. Mantén una edición finita, sin publicidad propia, seguimiento comercial ni desplazamiento infinito.
+- Conserva la lectura integrada, la biblioteca, el historial y la explicación de relevancia. El lector conserva la posición y ofrece el texto facilitado por la fuente, identificado como extracto cuando corresponda.
+
+## Perfil editorial
+
+| Temática | Prioridades |
+| --- | --- |
+| iOS y macOS | Productividad personal y laboral, utilidades, software independiente y de código abierto, alternativas, herramientas de pago que lo merezcan, automatizaciones y atajos. |
+| Inteligencia artificial | ChatGPT, Claude, Gemini, agentes, automatización doméstica y laboral, proyectos Docker y NAS, herramientas gratuitas, casos de uso y modelos locales. |
+| Bitcoin | Seguridad, evolución de la red, adopción, reservas, minería, autocustodia, Lightning, regulación y debates relevantes. Excluye predicciones especulativas y análisis de precio rutinarios. |
+| Fiscalidad española | IRPF, alquiler y propietarios, inversiones, criptoactivos, autónomos, deducciones y normativa catalana. Prioriza documentos oficiales. |
+| Sector asegurador | Legislación, mediación, Adeslas, SegurCaixa, coberturas, primas, productos, movimientos del sector y resoluciones. Prioriza fuentes oficiales para cambios normativos. |
+| Energía nuclear | Reactores, SMR, uranio, ETF NUKE y NUKL, empresas, innovación y decisiones energéticas relevantes. |
+| Computación cuántica | Rigetti, competidores, avances contrastados, resultados, aplicaciones comerciales, criptografía poscuántica y seguridad de Bitcoin. |
+| Synology | Photos, Drive, Calendar, DSM, seguridad, Container Manager y mejoras prácticas para el DS224+. |
+
+- Busca cada tres horas. Publica a partir de las 06:00, hora de Europe/Madrid. Objetivo de 5 a 10 artículos únicos por día y ventana de actualidad de siete días. Acepta ediciones más cortas cuando falten candidatos que merezcan publicarse.
+- Conserva el umbral inicial de 80/100 y los pesos de partida. Afinidad 30 %, impacto 25 %, fiabilidad 20 %, utilidad 15 %, repercusión 5 % y actualidad 5 %. La repercusión queda neutral hasta disponer de una señal fiable. Distingue opiniones y rumores mediante señales explícitas. La puntuación estima interés editorial.
+- Reserva el 20 % a descubrimientos relacionados. Redondea al entero más cercano según el tamaño de la edición. Con diez piezas y oferta suficiente, elige dos descubrimientos. Si falta oferta para ese cupo, rellena los huecos por mérito editorial. Aplica el umbral de calidad en ambos casos. Publica como máximo una pieza de energía nuclear y tres por cada otra temática e intenta distribuirlas entre varios medios.
+- Aprende localmente de las valoraciones, guardados y lecturas para ajustar temas, palabras y fuentes. Los eventos son idempotentes, decaen con el tiempo y tienen efecto acotado. Una valoración de baja calidad afecta la fuente. Bloquear una fuente la excluye de futuras búsquedas y de la edición. Permite desactivar o restablecer el aprendizaje y editar intereses.
+- Prefiere fuentes en castellano y oficiales extranjeras traducidas localmente a castellano. El catálogo inicial usa RSS y Atom verificados. Documenta el alcance real de cada conector antes de presentarlo como operativo. Mantén desactivadas las notificaciones externas y evita servicios de pago.
+
+## Decisiones técnicas y validación
+
+- Python, Flask, Waitress y SQLite en un solo contenedor. Archivos estáticos y tipografías locales. Sin servicios externos de análisis ni base de datos separada.
+- La traducción inglés → castellano usa un paquete de Argos con checksum fijado, inferencia CPU en CTranslate2 y SentencePiece, un hilo y un subproceso por lote. El traductor se libera tras cada escaneo. La imagen se puede construir sin él con ENABLE_TRANSLATION=0.
+- Usa un volumen persistente para datos, puerto 8787, usuario no privilegiado, sistema de archivos raíz de solo lectura y 1 GiB de RAM. Usa cpu_shares 256 en Container Manager como prioridad relativa de CPU. Valida en linux/amd64 y distingue esa prueba de una instalación en el DS224+.
+- Retención inicial de 90 días con presupuesto blando de 1 GB para la base, limpieza activada y protección permanente de guardados. La biblioteca puede superar el presupuesto por sí sola. Conserva los datos al reconstruir o reiniciar.
+- Normaliza enlaces y agrupa títulos similares dentro de la ventana editorial. Conserva enlaces a otras versiones en el lector cuando la similitud permite agruparlas.
+- Mantén credenciales fuera del código, autenticación en todas las rutas privadas, protección CSRF, contenido remoto como texto y XML sin expansión de entidades. Añade fuentes de confianza en config/sources.json y verifica que devuelvan entradas con fecha y enlaces válidos.
+- Ejecuta las pruebas del motor, la seguridad, la interfaz y la construcción de Docker antes de cambiar el comportamiento. No elimines funcionalidades sin consultar al propietario.
+
+- Genera el ZIP de distribución solo cuando el propietario lo pida expresamente.

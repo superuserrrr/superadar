@@ -1,0 +1,26 @@
+{
+  "edition_hour": 6,
+  "scan_hours": 3,
+  "target_min": 5,
+  "target_max": 10,
+  "max_age_days": 7,
+  "retention_days": 90,
+  "storage_mb": 1000,
+  "discovery_percent": 20,
+  "threshold": 80,
+  "learning": true,
+  "cleanup": true,
+  "foreign_official": true,
+  "timezone": "Europe/Madrid",
+  "weights": {"affinity": 30, "impact": 25, "reliability": 20, "utility": 15, "community": 5, "freshness": 5},
+  "topics": {
+    "apple": {"name": "iOS y macOS", "keywords": ["ios", "macos", "iphone", "ipad", "productividad", "utilidad", "atajos", "shortcuts", "open source", "app store", "aplicaciones", "automatización"]},
+    "ai": {"name": "Inteligencia artificial", "keywords": ["inteligencia artificial", "chatgpt", "claude", "gemini", "agente", "agents", "automatización", "openai", "ollama", "llm", "inferencia", "modelo local", "codex"]},
+    "bitcoin": {"name": "Bitcoin", "keywords": ["bitcoin", "lightning network", "autocustodia", "minería", "wallet", "adopción institucional", "reserva estratégica", "bip", "bitcoin core", "seguridad de la red", "satoshi"]},
+    "tax": {"name": "Fiscalidad española", "keywords": ["irpf", "agencia tributaria", "fiscalidad", "deducción", "tributario", "impuesto", "renta", "alquiler", "autónomos", "criptomonedas", "cataluña", "inversiones", "retenciones", "iva"]},
+    "insurance": {"name": "Sector asegurador", "keywords": ["seguros", "aseguradora", "mediación", "corredores", "adeslas", "segurcaixa", "dgsfp", "unespa", "cobertura", "primas", "reaseguro", "mutua", "solvencia"]},
+    "nuclear": {"name": "Energía nuclear", "keywords": ["energía nuclear", "nuclear energy", "nuclear power", "uranio", "uranium", "reactor", "smr", "nuke", "nukl", "centrales nucleares", "iaea", "oiea", "small modular reactor"]},
+    "quantum": {"name": "Computación cuántica", "keywords": ["rigetti", "computación cuántica", "quantum computing", "quantum computer", "qubit", "criptografía poscuántica", "post-quantum", "qiskit", "cirq", "corrección de errores", "quantum ai"]},
+    "synology": {"name": "Synology", "keywords": ["synology", "synology photos", "synology drive", "synology calendar", "dsm", "ds224+", "container manager", "nas", "self-hosted", "diskstation", "paquetes synology"]}
+  }
+}

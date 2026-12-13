@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Ajustes · SuperRadar{% endblock %}
+{% block content %}
+<div class="masthead"><h1>Ajustes</h1></div>
+<div class="settings-grid">
+  <section class="panel">
+    <h2>Edición y almacenamiento</h2>
+    <form method="post" action="{{ url_for('update_options', operation='guardar') }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="fields">
+      {% for key, label in [('threshold','Umbral editorial /100'), ('target_max','Máximo por edición'), ('scan_hours','Horas entre escaneos'), ('retention_days','Días de conservación'), ('storage_mb','Presupuesto en MB')] %}
+        <label>{{ label }} <input type="number" name="{{ key }}" value="{{ config[key] }}" min="{{ limits[key][0] }}" max="{{ limits[key][1] }}" required></label>
+      {% endfor %}
+      </div>
+      {% for key, label in [('learning','Aprendizaje adaptativo'), ('cleanup','Limpieza automática'), ('foreign_official','Fuentes oficiales traducidas')] %}
+      <label class="checkbox"><input type="checkbox" name="{{ key }}" {% if config[key] %}checked{% endif %}> {{ label }}</label>
+      {% endfor %}
+      <p class="muted">Los guardados se conservan. Base de datos: {{ (usage / 1000000)|round(2) }} MB.</p>
+      <button class="primary">Guardar ajustes</button>
+    </form>
+  </section>
+  <section class="panel">
+    <h2>Mi algoritmo</h2>
+    <p>Edición a las {{ '%02d:00'|format(config.edition_hour) }} · {{ config.discovery_percent }} % de descubrimiento.</p>
+    {% for key, info in config.topics.items() %}
+    <details class="topic-setting">
+      <summary>{{ info.name }} <span class="muted mono">{{ '%+.1f'|format(learned[0][key]) }}</span></summary>
+      <form method="post" action="{{ url_for('update_options', operation='tema') }}" class="topic-fields">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="topic" value="{{ key }}">
+        <label>Prioridad <input type="number" name="priority" min="0" max="100" value="{{ info.priority }}" required></label>
+        <label>Palabras clave, separadas por comas <textarea name="keywords" required maxlength="3000">{{ info.keywords|join(', ') }}</textarea></label>
+        <label>Términos excluidos, uno por línea <textarea name="excluded" maxlength="1000">{{ info.excluded|join('\n') }}</textarea></label>
+        <button>Guardar temática</button>
+      </form>
+    </details>
+    {% endfor %}
+    {% if learned_terms %}
+    <h3>Palabras aprendidas</h3>
+    <p class="mono">{{ learned_terms|map(attribute=0)|join(' · ') }}</p>
+    {% endif %}
+    <form method="post" action="{{ url_for('update_options', operation='restablecer') }}" class="reset">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><button>Restablecer aprendizaje</button>
+    </form>
+  </section>
+</div>
+<section class="panel sources" id="fuentes">
+  <div class="source-heading">
+    <div><h2>Fuentes</h2><p>Último escaneo · {{ config.get('last_scan')|fecha }}</p></div>
+    <form method="post" action="{{ url_for('update_options', operation='escanear') }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><button>Escanear ahora</button>
+    </form>
+  </div>
+  {% if config.translator_error %}<p role="status" class="notice">{{ config.translator_error }}</p>{% endif %}
+  <ul class="source-list">
+  {% for key, source in sources.items() %}
+  {% set info = state.get(key) %}
+  <li>
+    <div><strong>{{ source.name }}</strong><div class="muted">{{ 'Castellano' if source.language == 'es' else 'Inglés · Oficial' }} ·
+    {% if info and info.blocked %}Bloqueada{% elif info and info.error %}{{ info.error }}{% elif info and info.checked %}{{ info['items'] }} entradas{% elif source.language != 'es' and not config.foreign_official %}Traducción desactivada{% else %}Pendiente de escaneo{% endif %}
+    {% if learned[2][key] %} · Afinidad {{ '%+.1f'|format(learned[2][key]) }}{% endif %}</div></div>
+    <form method="post" action="{{ url_for('update_options', operation='fuente') }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="source" value="{{ key }}">
+      <button>{{ 'Reactivar' if info and info.blocked else 'Bloquear' }}</button>
+    </form>
+  </li>
+  {% endfor %}
+  </ul>
+</section>
+{% endblock %}

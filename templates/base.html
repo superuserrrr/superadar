@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>{% block title %}SuperRadar{% endblock %}</title>
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='icon.png') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='icon.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+  <script defer src="{{ url_for('static', filename='reader.js') }}"></script>
+</head>
+<body>
+  <a class="skip" href="#contenido">Saltar al contenido</a>
+  <header class="top">
+    <div class="top-inner">
+      <a class="brand" href="{{ url_for('listing') }}"><img class="mark" src="{{ url_for('static', filename='pixel-cup.png') }}" width="36" height="36" alt="">Super<span>Radar</span></a>
+      {% if session.authenticated %}
+      <nav aria-label="Navegación principal">
+        <a href="{{ url_for('listing') }}" {% if section == 'edicion' or article %}aria-current="page"{% endif %}>Mi edición</a>
+        <a href="{{ url_for('listing', section='biblioteca') }}" {% if section == 'biblioteca' %}aria-current="page"{% endif %}>Biblioteca</a>
+        <a href="{{ url_for('listing', section='historial') }}" {% if section == 'historial' %}aria-current="page"{% endif %}>Historial</a>
+        <a href="{{ url_for('options') }}" {% if request.endpoint == 'options' %}aria-current="page"{% endif %}>Ajustes</a>
+      </nav>
+      {% endif %}
+    </div>
+  </header>
+  <main id="contenido" class="{% block main_class %}{% endblock %}">
+    {% for message in get_flashed_messages() %}<p role="status" class="notice">{{ message }}</p>{% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+  {% if session.authenticated %}
+  <footer>
+    <span>SuperRadar <small>0.1</small></span>
+    <form method="post" action="{{ url_for('logout') }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><button class="text-button">Cerrar sesión</button>
+    </form>
+  </footer>
+  {% endif %}
+</body>
+</html>

@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% from "reactions.html" import reactions with context %}
+{% set page_name = {'edicion': 'Mi edición', 'biblioteca': 'Biblioteca', 'historial': 'Historial'}[section] %}
+{% block title %}{{ page_name }} · SuperRadar{% endblock %}
+{% block main_class %}{{ 'edition-page' if section == 'edicion' }}{% endblock %}
+{% block content %}
+  <div class="masthead{% if section == 'edicion' %} edition-masthead{% endif %}">
+    <div>
+      {% if section == 'edicion' %}
+      <p class="eyebrow"><time datetime="{{ day }}">{{ day[8:10] }}/{{ day[5:7] }}/{{ day[:4] }}</time></p>
+      {% endif %}
+      <h1>{{ page_name }}</h1>
+    </div>
+    {% if section == 'edicion' %}
+    <div class="edition-meta">
+      <span>{{ rows|length }} {{ 'publicación' if rows|length == 1 else 'publicaciones' }}</span>
+      {% if config.last_scan %}<span>Último escaneo · {{ config.last_scan|fecha }}</span>{% endif %}
+    </div>
+    {% endif %}
+  </div>
+  <div class="editorial">
+    <aside aria-label="Filtros">
+      <details class="topic-filter" open>
+        <summary>Temáticas <span>{{ topics[topic].name if topic else 'Todas' }}</span></summary>
+        <nav class="topic-nav" aria-label="Temáticas">
+          <h2>Temáticas</h2>
+          <a href="{{ url_for('listing', section=section, dia=day if section == 'edicion' else none) }}" {% if not topic %}aria-current="true"{% endif %}>Todas</a>
+          {% for key, info in topics.items() %}
+          <a href="{{ url_for('listing', section=section, tema=key, dia=day if section == 'edicion' else none) }}" {% if topic == key %}aria-current="true"{% endif %}>{{ info.name }}</a>
+          {% endfor %}
+        </nav>
+      </details>
+      {% if section == 'edicion' and days|length > 1 %}
+      <details class="archive">
+        <summary>Ediciones anteriores</summary>
+        {% for past in days if past != day %}
+        <a href="{{ url_for('listing', dia=past, tema=topic or none) }}">{{ past[8:10] }}/{{ past[5:7] }}/{{ past[:4] }}</a>
+        {% else %}
+        <p>Disponible desde la próxima edición.</p>
+        {% endfor %}
+      </details>
+      {% endif %}
+    </aside>
+    <section class="news" aria-label="{{ page_name }}">
+      {% for article in rows %}
+      <article class="story{% if loop.first and section == 'edicion' and not topic %} lead{% endif %}">
+        <div class="story-meta"><span class="eyebrow">{{ topics[article.topic].name }}</span>{% if article.discovery %}<span class="tag">Descubrimiento</span>{% endif %}{% if article.saved %}<span class="tag">Guardado</span>{% endif %}{% if article.read_at %}<span class="tag">Leído</span>{% endif %}</div>
+        <h2><a href="{{ url_for('reader', article_id=article.id) }}">{{ article.title }}</a></h2>
+        {% if article.summary %}<p>{{ article.summary|truncate(225, true, '…') }}</p>{% endif %}
+        <div class="story-byline"><span>{{ sources.get(article.source, {}).get('name', article.source) }}</span><span>{{ article.published|fecha }}</span><span title="Puntuación editorial">{{ article.score|round|int }}/100</span></div>
+        {% if section == 'edicion' %}{{ reactions(article, day, topic) }}{% endif %}
+      </article>
+      {% else %}
+      <div class="empty">
+        {% if section == 'edicion' %}
+          <h2>{{ 'Esta temática no tiene publicaciones en la edición' if topic else 'La edición todavía está vacía' }}</h2>
+          <p>{{ 'La selección solo incluye publicaciones que superan tu filtro editorial.' if config.last_scan else 'La primera edición se prepara tras el escaneo inicial.' }}</p>
+          {% if not topic %}<a href="{{ url_for('options') }}#fuentes">Ver estado de las fuentes</a>{% endif %}
+        {% elif section == 'biblioteca' %}
+          <h2>No hay artículos guardados{{ ' en esta temática' if topic else '' }}</h2>
+          <p>Puedes guardar publicaciones desde el lector.</p>
+        {% else %}
+          <h2>No hay artículos leídos{{ ' en esta temática' if topic else '' }}</h2>
+          <p>Marca las publicaciones desde el lector para encontrarlas aquí.</p>
+        {% endif %}
+      </div>
+      {% endfor %}
+      {% if page > 1 or more %}
+      <nav class="pagination" aria-label="Paginación">
+        {% if page > 1 %}<a href="{{ url_for('listing', section=section, tema=topic or none, pagina=page-1) }}">Página anterior</a>{% endif %}
+        {% if more %}<a href="{{ url_for('listing', section=section, tema=topic or none, pagina=page+1) }}">Página siguiente</a>{% endif %}
+      </nav>
+      {% endif %}
+    </section>
+  </div>
+{% endblock %}
