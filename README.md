@@ -14,6 +14,10 @@ El Compose usa `cpu_shares: 256` para priorizar SuperRadar durante la contenció
 
 Compose crea el volumen `radar-data`. Para actualizar, conserva el proyecto y vuelve a construirlo. Evita la opción de eliminación de volúmenes durante una actualización. La base permite usar la copia en línea de SQLite o respaldar todo el volumen con el servicio detenido.
 
+### Entrar directamente desde la red privada
+
+Añade `RADAR_AUTH_ENABLED=0` al `.env` que usa tu instalación y ejecuta el script de actualización. Quien pueda abrir la dirección de SuperRadar podrá acceder a la edición, la biblioteca y los ajustes. Usa esta opción dentro de una red privada de confianza. Cambia el valor a `1` para volver a pedir usuario y contraseña.
+
 ## Cómo funciona
 
 - Hace un primer escaneo al arrancar y vuelve a consultar las fuentes cada tres horas. Después de las 06:00, hora peninsular española, fija una edición cuando hay candidatos elegibles. La sección **Ajustes → Fuentes** indica el resultado de cada conexión y permite solicitar un escaneo.

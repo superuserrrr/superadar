@@ -36,7 +36,7 @@ SuperRadar es el periódico digital personal de Superuser1. El destino de produc
 - Usa un volumen persistente para datos, puerto 8787, usuario no privilegiado, sistema de archivos raíz de solo lectura y 1 GiB de RAM. Usa cpu_shares 256 en Container Manager como prioridad relativa de CPU. Valida en linux/amd64 y distingue esa prueba de una instalación en el DS224+.
 - Retención inicial de 90 días con presupuesto blando de 1 GB para la base, limpieza activada y protección permanente de guardados. La biblioteca puede superar el presupuesto por sí sola. Conserva los datos al reconstruir o reiniciar.
 - Normaliza enlaces y agrupa títulos similares dentro de la ventana editorial. Conserva enlaces a otras versiones en el lector cuando la similitud permite agruparlas.
-- Mantén credenciales fuera del código, autenticación en todas las rutas privadas, protección CSRF, contenido remoto como texto y XML sin expansión de entidades. Añade fuentes de confianza en config/sources.json y verifica que devuelvan entradas con fecha y enlaces válidos.
+- Mantén credenciales fuera del código, autenticación habilitada por defecto, protección CSRF también en modo de acceso directo, contenido remoto como texto y XML sin expansión de entidades. Reserva el acceso directo a redes privadas de confianza. Añade fuentes de confianza en config/sources.json y verifica que devuelvan entradas con fecha y enlaces válidos.
 - Ejecuta las pruebas del motor, la seguridad, la interfaz y la construcción de Docker antes de cambiar el comportamiento. No elimines funcionalidades sin consultar al propietario.
 
 - Genera el ZIP de distribución solo cuando el propietario lo pida expresamente.

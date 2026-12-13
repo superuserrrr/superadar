@@ -8,6 +8,7 @@ services:
     ports:
       - "${RADAR_BIND:-127.0.0.1}:${RADAR_PORT:-8787}:8787"
     environment:
+      RADAR_AUTH_ENABLED: "${RADAR_AUTH_ENABLED:-1}"
       RADAR_USERNAME: "${RADAR_USERNAME:-radar}"
       RADAR_PASSWORD: "${RADAR_PASSWORD:-}"
       RADAR_SECURE_COOKIE: "${RADAR_SECURE_COOKIE:-0}"

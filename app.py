@@ -45,7 +45,8 @@ def local_password(directory):
 def create_app(directory=None):
     data = Path(directory or os.environ.get("RADAR_DATA", DEFAULT_DATA))
     data.mkdir(mode=0o700, parents=True, exist_ok=True)
-    password = local_password(data)
+    auth_enabled = os.environ.get("RADAR_AUTH_ENABLED", "1") != "0"
+    password = local_password(data) if auth_enabled else None
     username = os.environ.get("RADAR_USERNAME", "radar")
     store = Store(data / "superradar.db")
     wakeup = threading.Event()
@@ -53,7 +54,8 @@ def create_app(directory=None):
     failures = []
     app = Flask(__name__)
     app.config.update(
-        SECRET_KEY=hmac.digest(password.encode(), b"superradar-session:" + username.encode(), "sha256"),
+        SECRET_KEY=(hmac.digest(password.encode(), b"superradar-session:" + username.encode(), "sha256")
+                    if auth_enabled else secrets.token_bytes(32)),
         MAX_CONTENT_LENGTH=64_000,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Strict",
@@ -64,7 +66,8 @@ def create_app(directory=None):
 
     @app.context_processor
     def layout():
-        return dict(topics=TOPICS, sources=SOURCES, csrf=session.get("csrf"))
+        return dict(topics=TOPICS, sources=SOURCES, csrf=session.get("csrf"),
+                    radar_auth_enabled=auth_enabled)
 
     @app.before_request
     def protect():
@@ -74,6 +77,10 @@ def create_app(directory=None):
             supplied = request.form.get("csrf", "")
             if not session.get("csrf") or not hmac.compare_digest(supplied.encode(), session["csrf"].encode()):
                 abort(403)
+        if not auth_enabled:
+            if request.method == "GET":
+                session.setdefault("csrf", secrets.token_urlsafe(24))
+            return None
         if request.endpoint != "login" and not session.get("authenticated"):
             return redirect(url_for("login"))
         return None
@@ -98,6 +105,8 @@ def create_app(directory=None):
 
     @app.route("/acceso", methods=["GET", "POST"])
     def login():
+        if not auth_enabled:
+            return redirect(url_for("listing"))
         session.setdefault("csrf", secrets.token_urlsafe(24))
         error = None
         status = 200

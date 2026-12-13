@@ -114,6 +114,23 @@ class EditorialTests(unittest.TestCase):
 
 
 class DefensiveChecks(unittest.TestCase):
+    def test_direct_access_keeps_csrf(self):
+        with tempfile.TemporaryDirectory() as location, patch.dict(os.environ, {"RADAR_AUTH_ENABLED": "0"}):
+            app = create_app(location)
+            client = app.test_client()
+            with app.extensions["radar_store"].connect() as db:
+                entry = article(db, "https://example.com/direct", "Acceso directo", int(time.time()))
+            self.assertEqual(client.post(f"/leer/{entry}/saved").status_code, 403)
+            edition = client.get("/")
+            self.assertEqual(edition.status_code, 200)
+            self.assertIn(b"Biblioteca", edition.data)
+            self.assertNotIn(b"Cerrar sesi", edition.data)
+            with client.session_transaction() as browser:
+                csrf = browser["csrf"]
+            self.assertEqual(client.post(f"/leer/{entry}/saved", data={"csrf":csrf}).status_code, 303)
+            self.assertIn(b"Acceso directo", client.get("/biblioteca").data)
+            self.assertFalse((Path(location) / "access.txt").exists())
+
     def test_youtube_atom_description(self):
         payload = b'''<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
           <entry><title>OpenAI</title><published>2026-12-13T10:00:00Z</published>
