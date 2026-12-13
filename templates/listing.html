@@ -2,14 +2,14 @@
 {% from "reactions.html" import reactions with context %}
 {% set page_name = {'edicion': 'Mi edición', 'biblioteca': 'Biblioteca', 'historial': 'Historial'}[section] %}
 {% block title %}{{ page_name }} · SuperRadar{% endblock %}
-{% block main_class %}{{ 'edition-page' if section == 'edicion' }}{% endblock %}
+{% block main_class %}section-page{% if section == 'edicion' %} edition-page{% endif %}{% endblock %}
 {% block content %}
-  <div class="masthead{% if section == 'edicion' %} edition-masthead{% endif %}">
-    <div>
+  <div class="masthead">
+    <div class="edition-title">
+      <h1>{{ page_name }}</h1>
       {% if section == 'edicion' %}
       <p class="eyebrow"><time datetime="{{ day }}">{{ day[8:10] }}/{{ day[5:7] }}/{{ day[:4] }}</time></p>
       {% endif %}
-      <h1>{{ page_name }}</h1>
     </div>
     {% if section == 'edicion' %}
     <div class="edition-meta">

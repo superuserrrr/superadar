@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Reddit · SuperRadar{% endblock %}
+{% block main_class %}section-page{% endblock %}
 {% block content %}
-  <div class="masthead edition-masthead"><h1>Reddit</h1></div>
+  <div class="masthead"><h1>Reddit</h1></div>
   <div class="panel">
     {% if not configured %}
     <p>Configura el cliente autorizado y las comunidades en el archivo <code>.env</code> del NAS.</p>

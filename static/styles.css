@@ -55,8 +55,19 @@ a:hover { color: var(--accent-text); }
 .top nav a:hover { color: var(--cold-white); border-color: var(--orange); }
 .top nav a[aria-current] { color: var(--graphite); background: var(--orange); border-color: var(--orange); }
 main { min-height: calc(100dvh - 149px); padding-block: 3rem 3.75rem; }
-.masthead { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: .75rem; border: 2px solid var(--graphite); border-left: 8px solid var(--orange); padding: 1.35rem 1.55rem; margin-bottom: 1.5rem; color: var(--cold-white); background: var(--charcoal); box-shadow: 4px 4px 0 var(--shadow); }
-.masthead .eyebrow { color: #ffa65a; }
+.section-page { padding-top: 1.4rem; }
+.masthead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .3rem 1rem;
+  padding: .2rem 0 .45rem .7rem;
+  margin-bottom: .85rem;
+  border-left: 3px solid var(--orange);
+  border-bottom: 1px solid var(--line);
+}
+.masthead h1 { font-size: clamp(1.55rem, 3vw, 2rem); letter-spacing: -.04em; }
 h1, h2, h3, p { margin: 0; }
 h1, h2, h3 { line-height: 1.12; overflow-wrap: anywhere; }
 h1 { font-size: clamp(2.4rem, 5.5vw, 4.65rem); letter-spacing: -.068em; }
@@ -64,8 +75,8 @@ h2 { font-size: 1.5rem; letter-spacing: -.035em; }
 h3 { font-size: 1.08rem; margin-block: 1rem .5rem; }
 .eyebrow, .edition-meta, .story-byline, .tag, small, .mono { font-family: var(--mono); }
 .eyebrow { color: var(--accent-text); font-size: .86rem; letter-spacing: .065em; text-transform: uppercase; }
-.masthead .eyebrow { margin-bottom: .45rem; }
-.edition-meta { display: grid; text-align: right; gap: .15rem; color: #c2c8d1; font-size: .91rem; }
+.edition-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .7rem; }
+.edition-meta { display: grid; text-align: right; gap: .1rem; color: var(--muted); font-size: .88rem; }
 .editorial { display: grid; grid-template-columns: minmax(0, 224px) minmax(0, 1fr); gap: clamp(1.25rem, 3vw, 2.5rem); }
 .topic-filter summary { display: none; }
 .topic-nav { display: grid; padding-bottom: .28rem; background: var(--paper); border: 1px solid var(--line); box-shadow: 3px 3px 0 var(--shadow); }
@@ -150,27 +161,12 @@ label { display: grid; gap: .35rem; font-weight: 500; }
   .top nav { align-self: stretch; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .2rem; }
   .top nav a { justify-items: center; min-height: 44px; font-size: .9rem; padding-inline: .2rem; }
   main { padding-block: 1.65rem 2.5rem; }
-  .masthead { align-items: start; flex-direction: column; margin-bottom: 1.1rem; padding: .9rem 1rem 1rem; }
-  .edition-meta { text-align: left; }
+  .section-page { padding-top: .8rem; }
+  .edition-meta { display: flex; flex-wrap: wrap; text-align: left; gap: .1rem .6rem; }
   .editorial { gap: .95rem; }
   .news { grid-template-columns: 1fr; }
 }
 
-.edition-page { padding-top: 1.75rem; }
-.edition-masthead {
-  align-items: center;
-  gap: .45rem 1rem;
-  padding: .65rem .9rem;
-  margin-bottom: 1rem;
-  border: 1px solid var(--line);
-  border-left: 4px solid var(--orange);
-  background: var(--paper);
-  color: var(--ink);
-  box-shadow: none;
-}
-.edition-masthead h1 { font-size: clamp(1.65rem, 3vw, 2.45rem); letter-spacing: -.045em; }
-.edition-masthead .eyebrow { color: var(--accent-text); margin-bottom: .2rem; }
-.edition-masthead .edition-meta { color: var(--muted); }
 .edition-page .story { padding: clamp(.85rem, 2vw, 1.3rem); }
 .edition-page .story.lead { border-top-width: 3px; }
 .edition-page .story.lead h2 { font-size: clamp(1.4rem, 3vw, 2.25rem); max-width: 38ch; letter-spacing: -.04em; }
@@ -191,8 +187,3 @@ label { display: grid; gap: .35rem; font-weight: 500; }
 }
 .reactions button span { font: 1.25rem/1 var(--mono); color: var(--accent-text); }
 .reactions button[aria-pressed="true"] { background: var(--selected); font-weight: 700; }
-@media (max-width: 520px) {
-  .edition-page { padding-top: .9rem; }
-  .edition-masthead { padding: .55rem .7rem; }
-  .edition-masthead .edition-meta { display: flex; flex-wrap: wrap; gap: .2rem .65rem; }
-}
