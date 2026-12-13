@@ -18,6 +18,18 @@
     </div>
     {% endif %}
   </div>
+  {% if section == 'edicion' and day == edition_day and market_alerts %}
+  <section class="market-moves" aria-labelledby="market-heading">
+    <h2 id="market-heading">Movimientos de mercado</h2>
+    <ul>
+      {% for move in market_alerts %}
+      <li><strong>{{ move.symbol }}</strong><b class="{{ 'market-up' if move.change > 0 else 'market-down' }}">{{ '%+.2f'|format(move.change)|replace('.', ',') }} %</b>
+        <small>{{ move.period }} · {{ move.updated|fecha if move.updated is number else move.updated }} · {{ move.provider }}</small>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
   <div class="editorial">
     <aside aria-label="Filtros">
       <details class="topic-filter" open>

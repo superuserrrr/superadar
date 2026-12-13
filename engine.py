@@ -15,6 +15,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from feeds import fetch_all
+from market import scan_market
 
 ROOT = Path(__file__).resolve().parent
 PROFILE = json.loads((ROOT / "config/editorial.json").read_text())
@@ -198,6 +199,11 @@ def iaea_impact(title):
 def rank(article, source, config, learned, now):
     title = f" {' '.join(words(article['title']))} "
     text = f" {' '.join(words(article['title'] + ' ' + article['summary']))} "
+    focused_bitcoin = source.get("bitcoin_focus") and any(
+        contains(title, term) for term in ("bitcoin", "btc", "lightning network")
+    )
+    if source.get("bitcoin_focus") and not focused_bitcoin:
+        return None
     iaea_reason = iaea_impact(title) if source["id"] == "iaea" else None
     if source["id"] == "iaea" and not iaea_reason:
         return None
@@ -223,6 +229,8 @@ def rank(article, source, config, learned, now):
         if any(contains(text, word) for word in topic["excluded"]):
             continue
         hits = [word for word in topic["keywords"] if contains(text, word)]
+        if focused_bitcoin and key == "bitcoin" and not hits and contains(title, "btc"):
+            hits = ["BTC"]
         strong = sum(contains(title, word) for word in hits)
         if iaea_reason and key == "nuclear":
             topic_scores.append((max(17, min(24, 5 * len(hits) + 10 * strong)), key, hits))
@@ -232,7 +240,8 @@ def rank(article, source, config, learned, now):
         return None
     match, topic, hits = max(topic_scores, key=lambda match: match[0])
     if topic == "bitcoin" and any(contains(title, word) for word in
-                                  ("predicción", "predice", "price prediction", "precio hoy", "price today")):
+                                  ("predicción", "predice", "pronóstico de precio", "objetivo de precio",
+                                   "price prediction", "price forecast", "precio hoy", "price today")):
         return None
 
     topic_weights, keyword_weights, source_weights, familiar = learned
@@ -382,6 +391,7 @@ def ingest(store, now):
             if ranked and (article["url"] not in new or ranked["score"] > new[article["url"]]["score"]):
                 new[article["url"]] = ranked
 
+    market_alerts = scan_market(int(time.time()))
     translated = {}
     pending = sorted((article for article in new.values()
                       if SOURCES[article["source"]]["language"] == "en" and article["url"] not in known
@@ -419,7 +429,8 @@ def ingest(store, now):
                 ON CONFLICT(url) DO UPDATE SET score=excluded.score, reason=excluded.reason, discover=excluded.discover
             """, dict(article, translated=foreign, title_original=original))
         db.executemany("INSERT OR REPLACE INTO settings VALUES (?, ?)",
-                       [("last_scan", json.dumps(now)), ("translator_error", json.dumps(translator_error))])
+                       [("last_scan", json.dumps(now)), ("translator_error", json.dumps(translator_error)),
+                        ("market_alerts", json.dumps(market_alerts))])
         cleanup(db, config, now)
 
 

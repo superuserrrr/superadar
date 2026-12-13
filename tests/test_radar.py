@@ -14,6 +14,7 @@ from app import create_app
 from engine import (SOURCES, Store, cleanup, date_of_edition, feedback, preferences, rank,
                     save_edition, select, settings)
 from feeds import PublisherRedirects, canonical_url, plain_text, read_entries
+from market import recent_change, scan_market
 
 
 def article(db, url, title, now, score=92, discovery=False, saved=False):
@@ -57,6 +58,28 @@ class EditorialTests(unittest.TestCase):
         with self.store.connect() as db:
             self.assertIsNone(rank(candidate, SOURCES["xataka-btc"], settings(db),
                                    preferences(db, self.now), self.now))
+
+    def test_bitcoin_feeds_require_bitcoin_in_the_headline(self):
+        source = SOURCES["cointelegraph-es"]
+        candidate = dict(published=self.now, summary="También se menciona bitcoin.", full_text=True)
+        with self.store.connect() as db:
+            config, learned = settings(db), preferences(db, self.now)
+            for title in ("Las novedades de Solana", "Pronóstico de precio de Bitcoin durante esta semana"):
+                with self.subTest(title=title):
+                    self.assertIsNone(rank(dict(candidate, title=title), source, config, learned, self.now))
+            adoption = dict(candidate, title="Nuevas medidas de seguridad de Bitcoin")
+            self.assertIsNotNone(rank(adoption, source, config, learned, self.now))
+
+    def test_market_alerts_include_both_directions_at_threshold(self):
+        quotes = {"BTC": (5, "Últimas 24 h", self.now, "CoinGecko"),
+                  "AVGO": (-7, "Frente al cierre anterior", "11/12/2026", "Nasdaq"),
+                  "NVDA": (4.99, "Frente al cierre anterior", "11/12/2026", "Nasdaq")}
+        with patch("market.recent_change", side_effect=lambda symbol, now: quotes.get(symbol)):
+            self.assertEqual([(a["symbol"], a["change"]) for a in scan_market(self.now)],
+                             [("AVGO", -7), ("BTC", 5)])
+        old = {"bitcoin": {"last_updated_at": self.now - 7 * 3600, "usd_24h_change": 9}}
+        with patch("market.quote_json", return_value=old):
+            self.assertIsNone(recent_change("BTC", self.now))
 
     def test_nuclear_filters_routine_missions_and_limits_milestones(self):
         source = SOURCES["iaea"]

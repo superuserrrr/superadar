@@ -20,6 +20,8 @@ Añade `RADAR_AUTH_ENABLED=0` al `.env` que usa tu instalación y ejecuta el scr
 
 ## Cómo funciona
 
+En **Mi edición**, los movimientos de mercado aparecen a partir de ±5 %. Bitcoin se compara con las últimas 24 horas usando CoinGecko. Nvidia (NVDA), AMD, Microsoft (MSFT), Alphabet (GOOGL), Broadcom (AVGO) y Palantir (PLTR) se comparan con el cierre anterior usando Nasdaq. Los avisos se comprueban en cada escaneo y muestran la fecha del dato.
+
 - Hace un primer escaneo al arrancar y vuelve a consultar las fuentes cada tres horas. Después de las 06:00, hora peninsular española, fija una edición cuando hay candidatos elegibles. La sección **Ajustes → Fuentes** indica el resultado de cada conexión y permite solicitar un escaneo.
 - El lector utiliza el texto entregado por RSS o Atom, con enlace a la publicación original. Las traducciones se generan en CPU dentro del contenedor. La instalación del modelo requiere Internet al construir la imagen. Puedes usar `ENABLE_TRANSLATION=0` y desactivar las fuentes oficiales extranjeras en Ajustes si quieres la imagen reducida.
 - Los ajustes de umbral, intervalo, retención, presupuesto, aprendizaje, temas, palabras y bloqueos se guardan en SQLite. El presupuesto de almacenamiento se aplica a los datos editoriales. Las publicaciones de la biblioteca se protegen aunque superen ese presupuesto.

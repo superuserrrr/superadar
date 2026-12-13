@@ -187,3 +187,16 @@ label { display: grid; gap: .35rem; font-weight: 500; }
 }
 .reactions button span { font: 1.25rem/1 var(--mono); color: var(--accent-text); }
 .reactions button[aria-pressed="true"] { background: var(--selected); font-weight: 700; }
+
+.market-moves { border-left: 3px solid var(--orange); padding: .55rem .7rem; background: var(--paper); margin-bottom: .85rem; }
+.market-moves h2 { font-size: 1.05rem; }
+.market-moves ul { display: flex; flex-wrap: wrap; gap: .45rem 1.25rem; padding: 0; margin: .25rem 0 0; list-style: none; }
+.market-moves li { display: flex; align-items: baseline; flex-wrap: wrap; gap: .15rem .45rem; }
+.market-moves b { font-family: var(--mono); }
+.market-moves small { color: var(--muted); }
+.market-up { color: #17653f; }
+.market-down { color: #a02938; }
+@media (prefers-color-scheme: dark) {
+  .market-up { color: #84d9a8; }
+  .market-down { color: #ff9a9f; }
+}

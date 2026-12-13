@@ -166,7 +166,9 @@ def create_app(directory=None):
                     f"ORDER BY {order} DESC LIMIT 31 OFFSET ?", (topic, topic, (page - 1) * 30)).fetchall()
                 more = len(rows) > 30
                 rows = rows[:30]
+        market_alerts = config.get("market_alerts", []) if now - config.get("last_scan", 0) <= 6 * 3600 else []
         return render_template("listing.html", section=section, rows=rows, day=day, days=days, topic=topic,
+                               edition_day=edition_day, market_alerts=market_alerts,
                                config=config, page=page if section != "edicion" else 1, more=more)
 
     @app.get("/leer/<int:article_id>")
