@@ -16,8 +16,8 @@
   "topics": {
     "apple": {
       "name": "iOS y macOS",
-      "keywords": ["ios", "macos", "iphone", "macbook", "macbook air", "macbook pro", "mac mini", "mac studio", "imac", "mac pro", "ipad", "productividad", "utilidad", "atajos", "shortcuts", "open source", "app store", "aplicaciones", "automatización"],
-      "aliases": {"iphone": ["iphones"], "macbook": ["macbooks"], "utilidad": ["utilidades"], "atajos": ["atajo"], "aplicaciones": ["aplicación"]}
+      "keywords": ["ios", "macos", "ipados", "iphone", "mac", "macbook", "macbook air", "macbook pro", "mac mini", "mac studio", "imac", "mac pro", "ipad", "carplay", "safari", "productividad", "utilidad", "atajos", "shortcuts", "open source", "app store", "aplicaciones", "automatización"],
+      "aliases": {"macos": ["mac os", "os x"], "iphone": ["iphones"], "macbook": ["macbooks"], "utilidad": ["utilidades"], "atajos": ["atajo"], "aplicaciones": ["aplicación"]}
     },
     "ai": {
       "name": "Inteligencia artificial",

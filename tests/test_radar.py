@@ -12,8 +12,8 @@ from defusedxml.common import DefusedXmlException
 
 from advisories import security_notices
 from app import create_app
-from engine import (SOURCES, Store, cleanup, date_of_edition, feedback, ingest, preferences, rank,
-                    save_edition, scheduler, select, settings, similar)
+from engine import (SOURCES, Store, cleanup, date_of_edition, edition_candidates, feedback, ingest,
+                    preferences, rank, save_edition, scheduler, select, settings, similar)
 from feeds import PublisherRedirects, canonical_url, plain_text, read_entries
 from market import recent_change, scan_market
 
@@ -98,6 +98,61 @@ class EditorialTests(unittest.TestCase):
             self.assertEqual(score("Se regula la deducción por alquiler de vivienda", "boe")["topic"], "tax")
             self.assertEqual(score("Plazo de presentación de autoliquidaciones", "aeat")["topic"], "tax")
             self.assertIsNone(score("Premios del sorteo de la lotería de Navidad", "aeat"))
+
+    def test_apple_guides_and_rumors_receive_different_editorial_treatment(self):
+        with self.store.connect() as db:
+            config, learned = settings(db), preferences(db, self.now)
+
+            def score(title, source, summary=""):
+                return rank(dict(published=self.now, title=title, summary=summary, full_text=False),
+                            SOURCES[source], config, learned, self.now)
+
+            guide = score("Fallos de iOS que se arreglan sin restaurar el móvil", "faq-mac")
+            english_guide = score("How to fix Safari extension permissions on macOS", "six-colors")
+            rumor = score("iPhone Air 2: release date, price, specs and latest rumors", "macworld")
+            forecast = score("More multitasking changes expected for iOS 28, macOS 28", "appleinsider")
+            self.assertGreaterEqual(guide["score"], config["threshold"])
+            self.assertGreaterEqual(english_guide["score"], config["threshold"])
+            self.assertEqual(rumor["kind"], "Rumor")
+            self.assertLess(forecast["score"], config["threshold"])
+            self.assertIsNone(score("(Sponsor) Magic Lasso Adblock improves Safari", "six-colors"))
+            self.assertIsNone(score("Nuevo WhatsApp en Android", "ipadizate", "Incluye utilidades y aplicaciones."))
+
+    def test_selected_english_publishers_use_local_translation_without_repeating_a_headline(self):
+        first = dict(url="https://9to5mac.com/example", published=self.now,
+                     title="Apple releases macOS 27.3 security update for MacBook Pro",
+                     summary="A macOS security update is available.", body="Apple has released the update.",
+                     full_text=True)
+        repeat = dict(first, url="https://www.macrumors.com/example",
+                      title="MacBook Pro receives the macOS 27.3 security update released by Apple")
+        requested = []
+
+        def scan(sources):
+            requested.append({source["id"] for source in sources})
+            articles = {"9to5mac": [first], "macrumors": [repeat]}
+            return [(source, articles[source["id"]], None) for source in sources if source["id"] in articles]
+
+        spanish = "Apple publica una actualización de seguridad de macOS 27.3 para MacBook Pro"
+        with (
+            patch("engine.fetch_all", side_effect=scan),
+            patch("engine.scan_market", return_value=[]),
+            patch("engine.local_translate", return_value=[(spanish, "Actualización disponible.", "Aplica el parche.")])
+            as translate,
+        ):
+            ingest(self.store, self.now)
+            self.assertTrue({"macworld", "9to5mac", "macrumors", "appleinsider", "daring-fireball", "six-colors"}
+                            <= requested[-1])
+            self.assertEqual([article["url"] for article in translate.call_args.args[0]], [first["url"]])
+            with self.store.connect() as db:
+                row = db.execute("SELECT title, title_original, translated FROM article").fetchone()
+                self.assertEqual(tuple(row), (spanish, first["title"], 1))
+                self.assertEqual(len(edition_candidates(db, self.now, settings(db))), 1)
+                db.execute("INSERT INTO settings (key, value) VALUES ('foreign_official', 'false')")
+                self.assertEqual(edition_candidates(db, self.now, settings(db)), [])
+            ingest(self.store, self.now)
+            self.assertIn("ipadizate", requested[-1])
+            self.assertNotIn("9to5mac", requested[-1])
+            self.assertEqual(translate.call_count, 1)
 
     def test_pending_candidates_are_scored_again_before_publication(self):
         source = SOURCES["apple-news"]

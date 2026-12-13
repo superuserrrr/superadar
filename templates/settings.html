@@ -13,7 +13,7 @@
         <label>{{ label }} <input type="number" name="{{ key }}" value="{{ config[key] }}" min="{{ limits[key][0] }}" max="{{ limits[key][1] }}" required></label>
       {% endfor %}
       </div>
-      {% for key, label in [('learning','Aprendizaje adaptativo'), ('cleanup','Limpieza automática'), ('foreign_official','Fuentes oficiales traducidas')] %}
+      {% for key, label in [('learning','Aprendizaje adaptativo'), ('cleanup','Limpieza automática'), ('foreign_official','Fuentes en inglés traducidas')] %}
       <label class="checkbox"><input type="checkbox" name="{{ key }}" {% if config[key] %}checked{% endif %}> {{ label }}</label>
       {% endfor %}
       <p class="muted">Los guardados se conservan. Base de datos: {{ (usage / 1000000)|round(2) }} MB.</p>
@@ -62,8 +62,8 @@
   {% for key, source in sources.items() %}
   {% set info = state.get(key) %}
   <li>
-    <div><strong>{{ source.name }}</strong><div class="muted">{{ 'Castellano' if source.language == 'es' else 'Inglés · Oficial' }} ·
-    {% if info and info.blocked %}Bloqueada{% elif info and info.error %}{{ info.error }}{% elif info and info.checked %}{{ info['items'] }} entradas{% elif source.language != 'es' and not config.foreign_official %}Traducción desactivada{% else %}Pendiente de escaneo{% endif %}
+    <div><strong>{{ source.name }}</strong><div class="muted">{{ 'Castellano' if source.language == 'es' else 'Inglés · Traducción local' }}{% if source.language == 'en' and source.official %} · Oficial{% endif %} ·
+    {% if info and info.blocked %}Bloqueada{% elif source.language == 'en' and not config.foreign_official %}Traducción desactivada{% elif info and info.error %}{{ info.error }}{% elif info and info.checked %}{{ info['items'] }} entradas{% else %}Pendiente de escaneo{% endif %}
     {% if learned[2][key] %} · Afinidad {{ '%+.1f'|format(learned[2][key]) }}{% endif %}</div></div>
     <form method="post" action="{{ url_for('update_options', operation='fuente') }}">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="source" value="{{ key }}">

@@ -34,7 +34,8 @@ STOPWORDS = set(("para sobre como esta este estas estos desde entre puede nuevo 
                  "have more will first has and are not por del con los las una sus más han puede "
                  "pueden datos informa importante a al de el en la un y o by for in is of on to").split())
 TOPIC_IMPACT = {
-    "apple": ("automatización", "privacidad", "nueva versión", "atajos", "shortcuts"),
+    "apple": ("automatización", "privacidad", "nueva versión", "atajos", "shortcuts",
+              "ajustes", "permisos", "app permission", "app permissions"),
     "ai": ("agentes", "benchmark", "pesos abiertos", "automatización", "context window"),
     "bitcoin": ("consenso", "bitcoin core", "minería", "autocustodia", "mainnet", "custody"),
     "tax": tuple(TOPICS["tax"]["legal_terms"]),
@@ -62,6 +63,12 @@ IMPACT_TERMS = (
     "entra en vigor", "implementación", "study", "research", "demuestra", "reactor",
 )
 HEADLINE_EQUIVALENTS = {"examina": "evalua", "reaseguros": "reaseguro"}
+APPLE_SUBJECTS = ("apple", "iphone", "ipad", "mac", "macbook", "imac", "ios", "ipados", "macos",
+                  "carplay", "safari", "airpods", "icloud", "app store")
+APPLE_GUIDANCE = ("trucos", "configurar", "solucionar", "se arreglan", "how to fix", "troubleshoot",
+                  "troubleshooting", "workaround", "permission warnings", "avisos de permisos")
+APPLE_SPECULATION = ("expected for", "is expected to", "per report", "report suggests", "se espera que apple",
+                     "podría llegar")
 
 
 def normalize(text):
@@ -166,6 +173,13 @@ def settings(db):
     return result
 
 
+def source_enabled(source, config):
+    return source["language"] == "es" or (
+        source["language"] == "en" and config["foreign_official"]
+        and (source["official"] or source.get("translate", False))
+    )
+
+
 def preferences(db, now, enabled=True):
     by_topic, by_keyword, by_source = Counter(), Counter(), Counter()
     familiar = set()
@@ -263,6 +277,8 @@ def headline_event(title, summary, topic):
                    if any(contains(title, phrase) for phrase in phrases)), None)
     if direct:
         return direct
+    if topic == "apple" and any(contains(title, phrase) for phrase in ("ya es compatible", "now supports")):
+        return "Compatibilidad confirmada"
     if topic == "insurance" and any(contains(title, word) for word in (
         "prima", "primas", "tarifa", "tarifas",
     )) and any(contains(title, word) for word in (
@@ -288,6 +304,8 @@ def rank(article, source, config, learned, now):
     title = f" {' '.join(words(article['title']))} "
     summary = f" {' '.join(words(article['summary']))} "
     text = title + summary.lstrip()
+    if source.get("apple_focus") and not any(contains(title, term) for term in APPLE_SUBJECTS):
+        return None
     focused_bitcoin = source.get("bitcoin_focus") and any(
         contains(title, term) for term in ("bitcoin", "btc", "lightning network")
     )
@@ -303,14 +321,18 @@ def rank(article, source, config, learned, now):
     ))
     if source.get("hardware") and not hardware_coverage:
         return None
-    if any(contains(title, word) for word in ("contenido patrocinado", "sponsored content", "publirreportaje")):
+    if title.startswith((" sponsor ", " sponsored ", " patrocinado ")) or any(
+        contains(title, word) for word in ("contenido patrocinado", "sponsored content", "publirreportaje")
+    ):
         return None
     flags = sum(contains(title, word) for word in (
         "patrocinado", "sponsored", "no vas a creer", "no te lo pierdas", "grand slam",
         "te hará rico", "rentabilidad garantizada", "beneficios garantizados",
     ))
     promotion = any(contains(title, word) for word in ("chollo", "ofertas en", "oferta del día", "cupón descuento"))
-    rumor = any(contains(title, word) for word in ("rumor", "filtración", "leak", "rumour"))
+    rumor = any(contains(title, word) for word in (
+        "rumor", "rumors", "rumores", "filtración", "filtraciones", "leak", "leaks", "rumour", "rumours",
+    ))
     opinion = any(contains(title, word) for word in ("opinión", "editorial", "opinion"))
     topic_scores = []
     for key in source["topics"]:
@@ -344,6 +366,9 @@ def rank(article, source, config, learned, now):
     adjustment = max(-20, min(20, topic_weights[topic] * 0.5
                               + keyword_affinity * 0.6))
     official = source["official"]
+    if topic == "apple" and not official:
+        rumor = rumor or any(contains(title, phrase) for phrase in APPLE_SPECULATION)
+    apple_guide = topic == "apple" and headline and any(contains(title, phrase) for phrase in APPLE_GUIDANCE)
     event = headline_event(title, summary, topic)
     watching = event is not None and any(
         contains(title, entity) for entity in config["topics"][topic].get("watchlist", ())
@@ -351,11 +376,11 @@ def rank(article, source, config, learned, now):
     impact_terms = IMPACT_TERMS + TOPIC_IMPACT[topic]
     if iaea_reason or event:
         impact = 30
-    elif hardware_coverage or any(contains(title, word) for word in impact_terms):
+    elif hardware_coverage or apple_guide or any(contains(title, word) for word in impact_terms):
         impact = 18
     else:
         impact = 9 if any(contains(summary, word) for word in impact_terms) else 0
-    actionable = any(contains(text, word) for word in (
+    actionable = apple_guide or any(contains(text, word) for word in (
         "guía", "tutorial", "cómo", "how to", "requisitos", "deducciones",
         "paso a paso", "documentación", "compatible", "solución", "configuración"))
     actionable = actionable or (event is not None and any(contains(title, word) for word in (
@@ -419,6 +444,16 @@ def similar(left, right):
     left_numbers = set(re.findall(r"\b\d+(?:[.,]\d+)*\b", left["title"]))
     right_numbers = set(re.findall(r"\b\d+(?:[.,]\d+)*\b", right["title"]))
     return not left_numbers or not right_numbers or bool(left_numbers & right_numbers)
+
+
+def unique_headlines(candidates, previous=()):
+    seen = list(previous)
+    unique = []
+    for article in candidates:
+        if not any(similar(article, other) for other in seen):
+            unique.append(article)
+            seen.append(article)
+    return unique
 
 
 def publisher_group(source_id):
@@ -493,7 +528,7 @@ def edition_candidates(db, timestamp, config, minimum_score=None):
         if row["already_published"] or row["read_at"] is not None or row["blocked"]:
             continue
         source = SOURCES.get(row["source"])
-        if source and source["language"] != "es" and not config["foreign_official"]:
+        if source and not source_enabled(source, config):
             continue
         article = dict(row)
         if source and row["summary_original"] is not None:
@@ -511,12 +546,7 @@ def edition_candidates(db, timestamp, config, minimum_score=None):
             ranked.append(article)
 
     ranked.sort(key=lambda article: (-article["score"], -article["published"], article["id"]))
-    unique = []
-    for article in ranked:
-        if any(similar(article, other) for other in prior + unique):
-            continue
-        unique.append(article)
-    return unique
+    return unique_headlines(ranked, prior)
 
 
 def save_edition(db, timestamp, config):
@@ -564,8 +594,7 @@ def ingest(store, now):
         known = {row["url"]: row for row in db.execute("""
             SELECT url, title_original, title, summary, body, translated FROM article WHERE published >= ?
         """, (now - config["max_age_days"] * DAY,))}
-    sources = [source for source in SOURCES.values() if source["id"] not in blocked and
-               (source["language"] == "es" or (source["official"] and config["foreign_official"]))]
+    sources = [source for source in SOURCES.values() if source["id"] not in blocked and source_enabled(source, config)]
     notices = {source["id"]: [] for source in sources if source["id"] in ADVISORY_SOURCES}
     for notice in config.get("security_alerts", ()):
         if notice["source"] in notices and 0 <= now - notice["published"] <= ADVISORY_MAX_AGE:
@@ -595,8 +624,8 @@ def ingest(store, now):
     untranslated = sorted((dict(article, id=url) for url, article in new.items()
                            if SOURCES[article["source"]]["language"] == "en" and url not in known
                            and article["score"] >= config["threshold"] - 6),
-                          key=lambda article: article["score"], reverse=True)
-    pending = [new[url] for url, _ in select(untranslated, 12, config["discovery_percent"])]
+                          key=lambda article: (article["score"], article["published"]), reverse=True)
+    pending = [new[url] for url, _ in select(unique_headlines(untranslated), 12, config["discovery_percent"])]
     translator_error = None
     if pending:
         try:
