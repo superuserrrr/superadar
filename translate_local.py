@@ -1,4 +1,4 @@
-"""Translate a batch in an independent process with the local Argos model."""
+"""Translate articles in one process, writing a JSON record per complete article."""
 import json
 import re
 import sys
@@ -12,9 +12,9 @@ model = Path(sys.argv[1])
 processor = sentencepiece.SentencePieceProcessor(model_file=str(model / "sentencepiece.model"))
 translator = ctranslate2.Translator(str(model / "model"), device="cpu", inter_threads=1, intra_threads=1,
                                    compute_type="int8")
-texts = json.load(sys.stdin)
-translations = []
-for text in texts:
+
+
+def translate(text):
     paragraphs = []
     for paragraph in text.splitlines():
         # Keep each inference bounded while preserving paragraph breaks.
@@ -29,5 +29,8 @@ for text in texts:
         results = translator.translate_batch(tokens, beam_size=2, max_batch_size=16,
                                              max_input_length=300, max_decoding_length=300)
         paragraphs.append(" ".join(processor.decode(item.hypotheses[0]) for item in results))
-    translations.append("\n".join(paragraphs))
-json.dump(translations, sys.stdout, ensure_ascii=False)
+    return "\n".join(paragraphs)
+
+
+for article in json.load(sys.stdin):
+    print(json.dumps([translate(text) for text in article]), flush=True)

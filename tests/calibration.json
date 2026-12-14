@@ -1,0 +1,11 @@
+[
+  {"source": "segurosnews", "title": "Adeslas sube las primas un 8 % en 2027", "topic": "insurance", "publish": true},
+  {"source": "boe", "title": "Licitación del contrato de arrendamiento de fotocopiadoras", "publish": false},
+  {"source": "segurosnews", "title": "No es seguro que suban los tipos", "publish": false},
+  {"source": "applesfera", "title": "Ofertas en fundas para iPhone", "publish": false},
+  {"source": "boe", "title": "Orden por la que se aprueba la declaración sobre criptoactivos en el extranjero", "topic": "tax", "publish": true},
+  {"source": "aeat", "title": "Modelo 721: declaración sobre monedas virtuales situadas en el extranjero", "topic": "tax", "publish": true},
+  {"source": "boe", "title": "Reducción por arrendamiento de vivienda habitual", "topic": "tax", "publish": true},
+  {"source": "segurosnews", "title": "El seguro del hogar se encarece un 9 %", "topic": "insurance", "publish": false},
+  {"source": "google-quantum", "title": "Un ordenador cuántico supera una marca de errores", "topic": "quantum", "publish": false}
+]

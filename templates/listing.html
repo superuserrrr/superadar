@@ -31,6 +31,13 @@
   <p class="notice">El último escaneo lleva varias horas sin actualizarse. <a href="{{ url_for('options') }}#fuentes">Ver fuentes</a></p>
   {% endif %}
   {% if current_edition and (market_alerts or security_alerts) %}
+  <details class="alerts-fold">
+  <summary>
+    {% if security_alerts %}<span>{{ security_alerts|length }} {{ 'aviso' if security_alerts|length == 1 else 'avisos' }} de seguridad</span>{% endif %}
+    {% for move in market_alerts %}
+    <span>{{ move.symbol }} <b class="{{ 'market-up' if move.change > 0 else 'market-down' }}">{{ '%+.1f'|format(move.change)|replace('.', ',') }} %</b></span>
+    {% endfor %}
+  </summary>
   <div class="edition-alerts">
   {% if security_alerts %}
   <section class="market-moves" aria-labelledby="security-heading">
@@ -55,6 +62,7 @@
   </section>
   {% endif %}
   </div>
+  </details>
   {% endif %}
   <div class="editorial">
     <aside aria-label="Filtros">

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · SuperRadar{% endblock %}
+{% block content %}
+  <div class="empty">
+    <h1>{{ title }}</h1>
+    <p>{{ message }}</p>
+    <a href="{{ url_for('listing') }}">Ir a Mi edición</a>
+  </div>
+{% endblock %}

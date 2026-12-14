@@ -16,7 +16,7 @@
       {% for key, label in [('learning','Aprendizaje adaptativo'), ('cleanup','Limpieza automática'), ('foreign_official','Fuentes en inglés traducidas')] %}
       <label class="checkbox"><input type="checkbox" name="{{ key }}" {% if config[key] %}checked{% endif %}> {{ label }}</label>
       {% endfor %}
-      <p class="muted">Los guardados se conservan. Base de datos: {{ (usage / 1000000)|round(2) }} MB.</p>
+      <p class="muted">Los guardados se conservan. Base de datos: {{ '%.2f'|format(usage / 1000000)|replace('.', ',') }} MB.</p>
       <button class="primary">Guardar ajustes</button>
     </form>
   </section>

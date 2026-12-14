@@ -32,13 +32,19 @@
     "tax": {
       "name": "Fiscalidad española",
       "keywords": ["irpf", "agencia tributaria", "fiscalidad", "deducción", "tributario", "impuesto", "renta", "alquiler", "autónomos", "criptomonedas", "cataluña", "inversiones", "retenciones", "iva", "autoliquidación", "calendario del contribuyente"],
-      "aliases": {"deducción": ["deducciones"], "tributario": ["tributaria", "tributarios", "tributarias", "tributación"], "impuesto": ["impuestos"], "autónomos": ["autónomo", "trabajadores por cuenta propia"], "retenciones": ["retención"], "autoliquidación": ["autoliquidaciones"]},
-      "legal_terms": ["fiscalidad", "tributaria", "tributario", "tributarias", "tributarios", "tributación", "irpf", "impuesto", "impuestos", "iva", "deducción", "deducciones", "ley de arrendamientos", "renta de las personas físicas", "rentas", "cuota de autónomos", "cuotas de autónomos", "retención", "retenciones", "autoliquidación", "autoliquidaciones", "calendario del contribuyente"]
+      "aliases": {
+        "deducción": ["deducciones"], "tributario": ["tributaria", "tributarios", "tributarias", "tributación"],
+        "impuesto": ["impuestos"], "autónomos": ["autónomo", "trabajadores por cuenta propia"],
+        "retenciones": ["retención"], "autoliquidación": ["autoliquidaciones"],
+        "criptomonedas": ["criptoactivos", "moneda virtual", "monedas virtuales", "modelo 721"],
+        "alquiler": ["arrendamiento de vivienda", "arrendamiento de la vivienda"]
+      },
+      "legal_terms": ["fiscalidad", "tributaria", "tributario", "tributarias", "tributarios", "tributación", "irpf", "impuesto", "impuestos", "iva", "deducción", "deducciones", "ley de arrendamientos", "renta de las personas físicas", "rentas", "cuota de autónomos", "cuotas de autónomos", "retención", "retenciones", "autoliquidación", "autoliquidaciones", "calendario del contribuyente", "criptoactivos", "moneda virtual", "monedas virtuales", "modelo 721", "arrendamiento de vivienda", "arrendamiento de la vivienda"]
     },
     "insurance": {
       "name": "Sector asegurador",
       "keywords": ["seguros", "aseguradora", "mediación", "corredores", "adeslas", "segurcaixa", "dgsfp", "unespa", "cobertura", "primas", "reaseguro", "mutua", "solvencia"],
-      "aliases": {"aseguradora": ["aseguradoras", "asegurador", "aseguradores"], "corredores": ["corredor"], "cobertura": ["coberturas"], "primas": ["prima"], "reaseguro": ["reaseguros"]},
+      "aliases": {"aseguradora": ["aseguradoras", "asegurador", "aseguradores"], "corredores": ["corredor"], "cobertura": ["coberturas"], "primas": ["prima"], "reaseguro": ["reaseguros"], "seguros": ["seguro del hogar", "seguro de hogar", "seguro de salud", "seguro de vida", "seguro de coche", "seguro de auto", "seguro obligatorio"]},
       "watchlist": ["adeslas", "segurcaixa"]
     },
     "nuclear": {
@@ -49,7 +55,7 @@
     "quantum": {
       "name": "Computación cuántica",
       "keywords": ["rigetti", "computación cuántica", "quantum computing", "quantum computer", "qubit", "criptografía poscuántica", "post-quantum", "qiskit", "cirq", "corrección de errores", "quantum ai"],
-      "aliases": {"qubit": ["qubits"], "quantum computer": ["quantum computers"]},
+      "aliases": {"qubit": ["qubits"], "quantum computer": ["quantum computers"], "computación cuántica": ["ordenador cuántico", "ordenadores cuánticos", "computador cuántico", "procesador cuántico", "chip cuántico"]},
       "watchlist": ["rigetti"]
     },
     "synology": {

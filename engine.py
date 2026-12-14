@@ -27,12 +27,14 @@ SOURCES = {source["id"]: source for source in json.loads((ROOT / "config/sources
 TOPICS = PROFILE["topics"]
 DAY = 86400
 TRANSLATED_BODY_LIMIT = 3500
+SPANISH_MARGIN = 8
 SCAN_RETRY_SECONDS = 15 * 60
 REACTIONS = {"more": 8, "less": -8, "quality": -12, "saved": 4, "read": 1}
 STOPWORDS = set(("para sobre como esta este estas estos desde entre puede nuevo nueva nuevos nuevas "
                  "todo todos ahora tras cada sido the with that this from what which their your "
                  "have more will first has and are not por del con los las una sus más han puede "
                  "pueden datos informa importante a al de el en la un y o by for in is of on to").split())
+GENERIC_NEGATIVE_TERMS = frozenset("apple iphone bitcoin synology lanza anuncia presenta llega publica".split())
 TOPIC_IMPACT = {
     "apple": ("automatización", "privacidad", "nueva versión", "atajos", "shortcuts",
               "ajustes", "permisos", "app permission", "app permissions"),
@@ -63,6 +65,21 @@ IMPACT_TERMS = (
     "entra en vigor", "implementación", "study", "research", "demuestra", "reactor",
 )
 HEADLINE_EQUIVALENTS = {"examina": "evalua", "reaseguros": "reaseguro"}
+PREMIUM_EQUIVALENTS = {"prima": "primas", "subira": "sube", "suben": "sube", "subiran": "sube"}
+SOFTWARE_VERSION = re.compile(
+    r"\b(ios|ipados|macos|watchos|tvos|visionos|dsm|bitcoin core)(?: [a-z]+)?\s+v?(\d+(?:\.\d+)+)"
+    r"(?![a-z0-9]|\.\d)"
+)
+RELEASE_BEFORE = re.compile(
+    r"\b(?:(?:lanza|publica|libera|releases|released)(?: oficialmente)?"
+    r"|ya puedes (?:actualizar|instalar|descargar)(?: tu (?:iphone|ipad|mac))?(?: a)?)\s+$"
+)
+RELEASE_AFTER = re.compile(r"^\W*(?:ya (?:esta )?disponible|(?:is )?now available|is out)\b")
+RELEASE_EXCLUSIONS = (
+    "beta", "rc", "release candidate", "preview", "próximamente", "rumor", "expected", "podría",
+    "guía", "cómo", "how to", "trucos", "problema", "problemas", "batería", "battery",
+    "seguridad", "security", "vulnerabilidad", "vulnerability", "fallo", "parche", "corrige", "fixes", "cve",
+)
 APPLE_SUBJECTS = ("apple", "iphone", "ipad", "mac", "macbook", "imac", "ios", "ipados", "macos",
                   "carplay", "safari", "airpods", "icloud", "app store")
 APPLE_GUIDANCE = ("trucos", "configurar", "solucionar", "se arreglan", "how to fix", "troubleshoot",
@@ -192,7 +209,8 @@ def preferences(db, now, enabled=True):
             by_source[signal["source"]] += weight
         if signal["action"] != "quality":
             by_topic[signal["topic"]] += weight
-            by_keyword.update({word: weight for word in json.loads(signal["keywords"])})
+            by_keyword.update({word: weight for word in json.loads(signal["keywords"])
+                               if signal["action"] != "less" or word not in GENERIC_NEGATIVE_TERMS})
         if weight > 0:
             familiar.add(signal["source"])
     return by_topic, by_keyword, by_source, familiar
@@ -421,10 +439,38 @@ def rank(article, source, config, learned, now):
 @lru_cache(maxsize=2048)
 def headline_terms(title):
     phrase = f" {' '.join(words(title))} ".replace(" en materia de ", " ")
-    return frozenset(HEADLINE_EQUIVALENTS.get(word, word) for word in phrase.split() if word not in STOPWORDS)
+    equivalents = HEADLINE_EQUIVALENTS
+    if contains(phrase, "primas") or contains(phrase, "prima"):
+        equivalents = HEADLINE_EQUIVALENTS | PREMIUM_EQUIVALENTS
+    return frozenset(equivalents.get(word, word) for word in phrase.split() if word not in STOPWORDS)
+
+
+@lru_cache(maxsize=2048)
+def software_release(title):
+    """Find named versions and recognize a direct announcement of a single version."""
+    normalized = normalize(title)
+    matches = list(SOFTWARE_VERSION.finditer(normalized))
+    versions = frozenset(match.groups() for match in matches)
+    if len(matches) != 1:
+        return versions, False
+    match, = matches
+    announces = RELEASE_BEFORE.search(normalized[:match.start()]) or RELEASE_AFTER.match(normalized[match.end():])
+    tokens = normalized_phrase(title)
+    return versions, bool(announces and not any(contains(tokens, word) for word in RELEASE_EXCLUSIONS))
+
+
+def original_title(article):
+    return (article["title_original"] if "title_original" in article.keys() else None) or article["title"]
 
 
 def similar(left, right):
+    left_software, left_release = software_release(original_title(left))
+    right_software, right_release = software_release(original_title(right))
+    if left_software and right_software:
+        if left_software.isdisjoint(right_software):
+            return False
+        if left_release or right_release:
+            return left_release and right_release and left_software == right_software
     left_words = headline_terms(left["title"])
     right_words = headline_terms(right["title"])
     common = len(left_words & right_words)
@@ -468,22 +514,26 @@ def publisher_group(source_id):
     return (source.get("publisher_host") or url.hostname or source_id).removeprefix("www.")
 
 
-def select(candidates, limit, percentage):
+def select(candidates, limit, percentage, *, published=()):
     """Reserve discovery slots and favor diversity across topics and publishers."""
     candidates = [dict(article) for article in candidates]
     available = Counter(article["topic"] for article in candidates)
     topic_limits = {"nuclear": 1}
-    size = min(limit, sum(min(topic_limits.get(topic, 3), count) for topic, count in available.items()))
-    target = (size * percentage + 50) // 100
-    by_topic, by_publisher = Counter(), Counter()
+    by_topic = Counter(article["topic"] for article in published)
+    by_publisher = Counter(publisher_group(article["source"]) for article in published)
+    size = min(limit, sum(max(0, min(topic_limits.get(topic, 3) - by_topic[topic], count))
+                          for topic, count in available.items()))
+    target = ((size + len(published)) * percentage + 50) // 100 - sum(article["discovery"] for article in published)
+    target = max(0, min(size, target))
     chosen = {}
     title_words = {article["id"]: headline_terms(article.get("title", "")) for article in candidates}
+    selected_words = [headline_terms(article["title"]) for article in published]
     publishers = {source: publisher_group(source) for source in {article["source"] for article in candidates}}
 
     def marginal_value(article):
         tokens = title_words[article["id"]]
-        overlap = max((len(tokens & title_words[other]) / max(1, len(tokens | title_words[other]))
-                       for other in chosen), default=0)
+        overlap = max((len(tokens & other) / max(1, len(tokens | other))
+                       for other in selected_words), default=0)
         return (article.get("score", 0) - 3 * by_topic[article["topic"]]
                 - 2.5 * by_publisher[publishers[article["source"]]] - 6 * overlap)
 
@@ -497,6 +547,7 @@ def select(candidates, limit, percentage):
             if article is None:
                 break
             chosen[article["id"]] = discovery
+            selected_words.append(title_words[article["id"]])
             by_topic[article["topic"]] += 1
             by_publisher[publishers[article["source"]]] += 1
 
@@ -545,16 +596,37 @@ def edition_candidates(db, timestamp, config, minimum_score=None):
         if article["score"] >= minimum_score:
             ranked.append(article)
 
-    ranked.sort(key=lambda article: (-article["score"], -article["published"], article["id"]))
-    return unique_headlines(ranked, prior)
+    def order(article):
+        return -article["score"], -article["published"], article["id"]
+
+    def representative_order(article):
+        score, published, identifier = order(article)
+        preferred = (article["score"] >= config["threshold"]
+                     and SOURCES.get(article["source"], {}).get("language") == "es")
+        return score - SPANISH_MARGIN * preferred, not preferred, published, identifier
+
+    representatives = unique_headlines(sorted(ranked, key=representative_order), prior)
+    # Keep the actual scores for ordering the chosen versions.
+    return sorted(representatives, key=order)
 
 
 def save_edition(db, timestamp, config):
     day = date_of_edition(timestamp)
-    if db.execute("SELECT 1 FROM edition_article WHERE day = ? LIMIT 1", (day,)).fetchone():
-        return
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    published = db.execute("""
+        SELECT e.position, e.discovery, a.topic, a.source, a.title
+        FROM edition_article e JOIN article a ON a.id=e.article
+        WHERE e.day=?
+    """, (day,)).fetchall()
+    limit = config["target_max"]
+    if published:
+        local = datetime.fromtimestamp(timestamp, ZoneInfo(PROFILE["timezone"]))
+        limit = min(config["target_min"], limit) - len(published)
+        if limit <= 0 or day != local.date().isoformat():
+            return
     candidates = edition_candidates(db, timestamp, config)
-    chosen = select(candidates, config["target_max"], config["discovery_percent"])
+    chosen = select(candidates, limit, config["discovery_percent"], published=published)
     if not chosen:
         return
     by_id = {article["id"]: article for article in candidates}
@@ -563,9 +635,10 @@ def save_edition(db, timestamp, config):
                            discover=:discover, kind=:kind WHERE id=:id
     """, (by_id[article_id] for article_id, _ in chosen))
     db.execute("INSERT OR IGNORE INTO editions VALUES (?, ?)", (day, timestamp))
+    start = max((article["position"] for article in published), default=-1) + 1
     db.executemany("INSERT INTO edition_article VALUES (?, ?, ?, ?)",
                    [(day, article_id, position, discovery)
-                    for position, (article_id, discovery) in enumerate(chosen)])
+                    for position, (article_id, discovery) in enumerate(chosen, start)])
 
 
 def local_translate(articles):
@@ -577,13 +650,25 @@ def local_translate(articles):
     if extra_libs.is_dir():
         env["PYTHONPATH"] = str(extra_libs)
     env.update(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
-    items = [text for article in articles for text in
-             (article["title"], article["summary"], article["body"][:TRANSLATED_BODY_LIMIT])]
-    result = subprocess.run([sys.executable, str(ROOT / "translate_local.py"), str(model)],
-                            input=json.dumps(items), text=True, capture_output=True,
-                            timeout=150, env=env, check=True)
-    translations = iter(json.loads(result.stdout))
-    return [(next(translations), next(translations), next(translations)) for _ in articles]
+    items = [(article["title"], article["summary"], article["body"][:TRANSLATED_BODY_LIMIT])
+             for article in articles]
+    try:
+        result = subprocess.run([sys.executable, str(ROOT / "translate_local.py"), str(model)],
+                                input=json.dumps(items).encode(), capture_output=True,
+                                timeout=150, env=env, check=True)
+        output = result.stdout
+    except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
+        output = (error.stdout or b"").rpartition(b"\n")[0]
+        if not output:
+            raise
+        logging.warning("Traducción local interrumpida (%s)", type(error).__name__)
+    translations = [json.loads(line) for line in output.splitlines()]
+    if len(translations) > len(articles) or any(
+        not isinstance(item, list) or len(item) != 3 or not all(isinstance(text, str) for text in item)
+        for item in translations
+    ):
+        raise ValueError("Respuesta del traductor local no válida")
+    return translations
 
 
 def ingest(store, now):
@@ -621,15 +706,23 @@ def ingest(store, now):
         logging.exception("No se pudieron comprobar los movimientos de mercado")
         market_alerts = None
     translated = {}
+    spanish = [article for article in new.values() if SOURCES[article["source"]]["language"] == "es"
+               and article["score"] >= config["threshold"]]
     untranslated = sorted((dict(article, id=url) for url, article in new.items()
                            if SOURCES[article["source"]]["language"] == "en" and url not in known
                            and article["score"] >= config["threshold"] - 6),
                           key=lambda article: (article["score"], article["published"]), reverse=True)
+    untranslated = [article for article in untranslated if not any(
+        local["score"] + SPANISH_MARGIN >= article["score"] and similar(local, article) for local in spanish
+    )]
     pending = [new[url] for url, _ in select(unique_headlines(untranslated), 12, config["discovery_percent"])]
     translator_error = None
     if pending:
         try:
-            translated = dict(zip((article["url"] for article in pending), local_translate(pending), strict=True))
+            results = local_translate(pending)
+            translated = {article["url"]: text for article, text in zip(pending, results)}
+            if len(translated) < len(pending):
+                translator_error = f"Traducción local parcial ({len(translated)} de {len(pending)})"
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             translator_error = f"{type(error).__name__}: traducción local no disponible"
             logging.warning("%s", translator_error)

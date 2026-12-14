@@ -1,3 +1,10 @@
+const alerts = document.querySelector(".alerts-fold");
+if (alerts) {
+  const wide = matchMedia("(min-width: 521px)");
+  alerts.open = wide.matches;
+  wide.addEventListener("change", (event) => { alerts.open = event.matches; });
+}
+
 const text = document.querySelector("[data-resume-url]");
 if (text) {
   const size = document.querySelector("#reading-size");

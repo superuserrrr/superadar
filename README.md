@@ -15,6 +15,8 @@ Compose crea el volumen `radar-data`. Para actualizar, conserva el proyecto y vu
 
 ### Actualizar con una imagen importada
 
+Usa el archivo de imagen completo (`-amd64.tar.gz`) en un NAS sin instalaciones previas. El archivo `-actualizacion-amd64.tar` es incremental y requiere las capas de la versión anterior en Docker. Los dos archivos tienen su propia suma en `SHA256SUMS`.
+
 1. Importa el archivo de imagen en **Container Manager → Imagen → Añadir desde archivo**.
 2. En el YAML de tu proyecto existente, sustituye el bloque `build:` por `image: superradar:<versión>`, usando la etiqueta importada. Conserva el nombre del proyecto, la configuración de red y el volumen `radar-data:/app/data`.
 3. Aplica la configuración desde Container Manager y comprueba la versión en el pie de página. Para entrar directamente, usa `RADAR_AUTH_ENABLED: "0"` en el entorno del contenedor.
@@ -22,6 +24,8 @@ Compose crea el volumen `radar-data`. Para actualizar, conserva el proyecto y vu
 ### Entrar directamente desde la red privada
 
 SuperRadar abre sin contraseña con `RADAR_AUTH_ENABLED=0`, su valor predeterminado. Si un proyecto existente especifica `RADAR_AUTH_ENABLED=1` en Compose o en `.env`, cambia ese valor a `0` y recrea el contenedor desde el mismo proyecto en Container Manager. Quien pueda abrir la dirección podrá acceder a la edición, la biblioteca y los ajustes.
+
+Puedes limitar las direcciones con `RADAR_TRUSTED_HOSTS=192.168.1.10,nas.local` en `.env`. Usa tus IPv4 y nombres exactos, separados por comas, sin protocolo ni puerto. Si usas un YAML con `image:`, añade `RADAR_TRUSTED_HOSTS` en `environment` de Container Manager. El control de salud acepta la dirección local del contenedor. Mantén el servicio en tu red privada.
 
 El modo opcional con `RADAR_AUTH_ENABLED=1` usa el usuario `radar` y la contraseña de `RADAR_PASSWORD` o la que genera en `/app/data/access.txt`.
 
@@ -35,10 +39,10 @@ En **Mi edición**, los movimientos de mercado aparecen a partir de ±5 %. Bitco
 
 BeInCrypto en Español entra en Bitcoin con el mismo filtro que Bitfinanzas, CriptoNoticias y Cointelegraph. Para elEconomista.es, el catálogo consulta titulares de Bitcoin e IA vía Google Noticias y verifica el dominio del medio. El lector enlaza la publicación desde el agregador. En Fiscalidad española, el catálogo filtra las novedades oficiales de la Agencia Tributaria y del BOE.
 
-- Hace un primer escaneo al arrancar y vuelve a consultar las fuentes cada tres horas. Después de las 06:00, hora peninsular española, fija una edición cuando hay candidatos elegibles. Si falla un escaneo, espera 15 minutos antes de reintentarlo y puede publicar con los candidatos almacenados. En **Ajustes → Fuentes** puedes ver el resultado de cada conexión y solicitar un escaneo.
+- Hace un primer escaneo al arrancar y vuelve a consultar las fuentes cada tres horas. A partir de las 06:00, hora peninsular española, publica la edición con los candidatos elegibles. Si sale con menos de cinco, puede añadir al final las noticias que superen el umbral durante ese mismo día. Si falla un escaneo, espera 15 minutos antes de reintentarlo y puede publicar con los candidatos almacenados. En **Ajustes → Fuentes** puedes ver el resultado de cada conexión y solicitar un escaneo.
 - Los avisos oficiales recientes de seguridad de Synology y Bitcoin Core aparecen en la portada en el siguiente escaneo. Las noticias de la edición y las cotizaciones se procesan por separado.
 - En **Ajustes → Mi algoritmo → Ver noticias descartadas cerca del umbral** puedes revisar la puntuación y valorar las candidatas de los últimos siete días. Pulsa de nuevo una valoración activa para retirarla.
-- El lector utiliza el texto entregado por RSS o Atom, con enlace a la publicación original. La opción **Fuentes en inglés traducidas** de Ajustes incluye los medios seleccionados y las fuentes oficiales. Traduce el titular, el extracto y hasta 3500 caracteres de texto en CPU dentro del contenedor. La instalación del modelo requiere Internet al construir la imagen. Puedes usar `ENABLE_TRANSLATION=0` y desactivar esta opción en Ajustes si quieres la imagen reducida.
+- El lector utiliza el texto entregado por RSS o Atom, con enlace a la publicación original. La opción **Fuentes en inglés traducidas** de Ajustes incluye los medios seleccionados y las fuentes oficiales. Traduce el titular, el extracto y hasta 3500 caracteres de texto en CPU dentro del contenedor. Si el traductor se interrumpe, conserva los artículos ya traducidos y muestra el estado en Fuentes. La instalación del modelo requiere Internet al construir la imagen. Puedes usar `ENABLE_TRANSLATION=0` y desactivar esta opción en Ajustes si quieres la imagen reducida.
 - Los ajustes de umbral, intervalo, retención, presupuesto, aprendizaje, temas, palabras y bloqueos se guardan en SQLite. El presupuesto de almacenamiento protege primero los guardados y la edición vigente.
 - El catálogo lee RSS y Atom, incluidas las publicaciones del canal oficial de OpenAI en YouTube. Se pueden añadir otros canales editando `config/sources.json` con su identificador de canal. Esta conexión usa feeds públicos gratuitos y enlaces directos a los vídeos.
 - Las suscripciones de la cuenta de YouTube requieren autorización de Google. El catálogo añade canales temáticos de iPhone, Mac y MacBook y prioriza cobertura de lanzamientos, análisis, rendimiento y soporte.
@@ -101,4 +105,4 @@ Este procedimiento conserva el proyecto y sus datos. Usa SSH desde la red local 
 
 6. Comprueba la edición y la biblioteca desde el navegador. Luego puedes poner ese mismo comando en **DSM → Panel de control → Programador de tareas → Crear → Tarea programada → Script definido por el usuario**. Por ejemplo, ejecútalo una vez al día con la misma cuenta. Se reconstruye al detectar una revisión nueva, un cambio en el archivo `.env` o una actualización pendiente de verificar.
 
-La primera actualización usa la carpeta clonada como contexto para Docker. Conserva la carpeta original para el `.env` y usa el script para las actualizaciones siguientes. El volumen se conserva al mantener el mismo nombre de proyecto. El script valida Compose y termina la construcción antes de reemplazar el contenedor. La recreación puede producir un corte breve.
+La primera actualización usa la carpeta clonada como contexto para Docker. Conserva la carpeta original para el `.env` y usa el script para las actualizaciones siguientes. El script valida Compose y termina la construcción antes de reemplazar el contenedor. Si el contenedor nuevo falla al arrancar o no responde al control de salud, intenta arrancar y verificar la imagen anterior del mismo proyecto usando su volumen. Una revisión fallida se vuelve a intentar al subir una nueva revisión, actualizar el `.env` o retirar el marcador `.git/synology-failed-NOMBRE_DEL_PROYECTO` tras revisar los registros. La recreación puede producir un corte breve.

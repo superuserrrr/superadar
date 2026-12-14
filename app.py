@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
 from waitress import serve
+from werkzeug.exceptions import SecurityError
 
 from advisories import ADVISORY_MAX_AGE
 from engine import (DAY, PROFILE, REACTIONS, SOURCES, TOPICS, Store, date_of_edition,
@@ -105,12 +106,34 @@ def create_app(directory=None):
         SESSION_COOKIE_SECURE=os.environ.get("RADAR_SECURE_COOKIE") == "1",
         PERMANENT_SESSION_LIFETIME=86400 * 7,
     )
+    trusted_hosts = [host.strip() for host in os.environ.get("RADAR_TRUSTED_HOSTS", "").split(",") if host.strip()]
+    if trusted_hosts:
+        app.config["TRUSTED_HOSTS"] = [*trusted_hosts, "127.0.0.1", "localhost"]
     app.extensions.update(radar_store=store, radar_wakeup=wakeup)
 
     @app.context_processor
     def layout():
         return dict(topics=TOPICS, sources=SOURCES, csrf=session.get("csrf"),
                     radar_auth_enabled=auth_enabled, app_version=APP_VERSION)
+
+    @app.errorhandler(SecurityError)
+    def untrusted_host(error):
+        return "Esta dirección no está configurada en SuperRadar.", 400, {"Content-Type": "text/plain; charset=utf-8"}
+
+    @app.errorhandler(403)
+    def expired_form(error):
+        return render_template("error.html", title="El formulario ha caducado",
+                               message="Vuelve a la página anterior, recárgala e inténtalo de nuevo."), 403
+
+    @app.errorhandler(404)
+    def missing_page(error):
+        return render_template("error.html", title="Página no encontrada",
+                               message="Si estabas buscando una noticia, puede que la limpieza automática la haya retirado."), 404
+
+    @app.errorhandler(500)
+    def internal_error(error):
+        return render_template("error.html", title="Algo ha fallado",
+                               message="Vuelve a intentarlo en unos instantes. Si persiste, revisa los registros del contenedor."), 500
 
     @app.before_request
     def protect():

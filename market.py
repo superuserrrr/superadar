@@ -1,6 +1,7 @@
 """Market movements from public USD quotes, fetched alongside the edition sources."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from http.client import HTTPException
 import json
 import logging
 from math import isfinite
@@ -54,9 +55,8 @@ def scan_market(now):
                 change, period, updated, provider = quote
                 if isfinite(change) and abs(change) >= MOVE_THRESHOLD:
                     return dict(symbol=symbol, change=change, period=period, updated=updated, provider=provider)
-        except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:
+        except (OSError, HTTPException, ValueError, TypeError, KeyError, OverflowError) as error:
             logging.warning("Cotización de %s no disponible (%s)", symbol, type(error).__name__)
-            return None
         return None
 
     with ThreadPoolExecutor(max_workers=4) as executor:

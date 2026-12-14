@@ -1,8 +1,12 @@
+import json
 import os
+import sqlite3
+import subprocess
 import tempfile
 import time
 import unittest
 from datetime import datetime, timezone
+from http.client import IncompleteRead
 from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.request import Request
@@ -15,7 +19,7 @@ from app import create_app
 from engine import (SOURCES, Store, cleanup, date_of_edition, edition_candidates, feedback, ingest,
                     preferences, rank, save_edition, scheduler, select, settings, similar)
 from feeds import PublisherRedirects, canonical_url, plain_text, read_entries
-from market import recent_change, scan_market
+from market import BITCOIN, STOCKS, recent_change, scan_market
 
 
 def article(db, url, title, now, score=92, discovery=False, saved=False):
@@ -32,7 +36,20 @@ class EditorialTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.store = Store(Path(self.temp.name) / "radar.db")
-        self.now = int(time.time())
+        self.now = int(datetime(2026, 12, 14, 12, tzinfo=ZoneInfo("Europe/Madrid")).timestamp())
+
+    def test_editorial_calibration(self):
+        cases = json.loads(Path(__file__).with_name("calibration.json").read_text(encoding="utf-8"))
+        with self.store.connect() as db:
+            config, learned = settings(db), preferences(db, self.now)
+            for case in cases:
+                with self.subTest(case["title"]):
+                    entry = dict(published=self.now, title=case["title"], summary="", full_text=False)
+                    result = rank(entry, SOURCES[case["source"]], config, learned, self.now)
+                    if "topic" in case:
+                        self.assertIsNotNone(result)
+                        self.assertEqual(result["topic"], case["topic"])
+                    self.assertEqual(bool(result and result["score"] >= config["threshold"]), case["publish"])
 
     def test_scoring_and_learning(self):
         source = SOURCES["apple-news"]
@@ -60,6 +77,18 @@ class EditorialTests(unittest.TestCase):
             feedback(db, entry, "less", self.now - 60 * 86400, True)
             by_topic, by_keyword, by_source, _ = preferences(db, self.now)
             self.assertEqual((by_topic["apple"], by_keyword["macos"], by_source["apple-news"]), (-4, -4, 0))
+
+    def test_not_interested_keeps_negative_feedback_specific(self):
+        with self.store.connect() as db:
+            entry = article(db, "https://example.com/cases", "Apple lanza fundas para iPhone", self.now)
+            db.execute("UPDATE article SET keywords=? WHERE id=?", (json.dumps(["apple", "lanza", "fundas", "iphone"]), entry))
+            row = db.execute("SELECT * FROM article WHERE id=?", (entry,)).fetchone()
+            feedback(db, row, "less", self.now, True)
+            by_topic, by_keyword, by_source, _ = preferences(db, self.now)
+            self.assertEqual((by_topic["apple"], by_source["apple-news"]), (-8, 0))
+            self.assertEqual(by_keyword, {"fundas": -8})
+            feedback(db, row, "more", self.now, True)
+            self.assertEqual(preferences(db, self.now)[1]["iphone"], 8)
 
     def test_editorial_evidence_prioritizes_a_real_decision(self):
         source = SOURCES["eleconomista"]
@@ -175,6 +204,33 @@ class EditorialTests(unittest.TestCase):
                 self.assertIn("Corrección de seguridad", db.execute(
                     "SELECT reason FROM article WHERE id=?", (entry,)).fetchone()[0])
 
+    def test_translation_timeout_keeps_complete_articles(self):
+        model = Path(self.temp.name) / "model"
+        model.mkdir()
+        (model / "model.bin").touch()
+        first = dict(url="https://9to5mac.com/first", published=self.now,
+                     title="Apple releases macOS 27.3 security update for MacBook Pro",
+                     summary="A macOS security update is available.", body="Install the update.", full_text=True)
+        second = dict(first, url="https://9to5mac.com/second", published=self.now - 60,
+                      title="Apple releases macOS 27.1.1 security update for MacBook Pro")
+        spanish = "Apple corrige una vulnerabilidad de macOS 27.3"
+        output = json.dumps([spanish, "Parches de seguridad", "Instala el parche"], ensure_ascii=False).encode()
+        timeout = subprocess.TimeoutExpired("traductor", 150, output=output + b'\n["incompleto')
+        with (
+            patch.dict(os.environ, {"RADAR_MODEL_DIR": self.temp.name}),
+            patch("engine.fetch_all", return_value=[(SOURCES["9to5mac"], [first, second], None)]),
+            patch("engine.scan_market", return_value=[]),
+            patch("engine.subprocess.run", side_effect=timeout) as run,
+            self.assertLogs(level="WARNING"),
+        ):
+            ingest(self.store, self.now)
+        self.assertEqual(len(json.loads(run.call_args.kwargs["input"])), 2)
+        run.assert_called_once()
+        with self.store.connect() as db:
+            rows = db.execute("SELECT url, title FROM article").fetchall()
+            self.assertEqual([tuple(row) for row in rows], [(first["url"], spanish)])
+            self.assertEqual(settings(db)["translator_error"], "Traducción local parcial (1 de 2)")
+
     def test_versions_of_the_same_product_are_distinct(self):
         first = {"title": "Synology publica la actualización de seguridad DSM 7.2.1 para el NAS en 2026"}
         revised = {"title": "Publicada la actualización de seguridad de Synology DSM 7.2.1 para el NAS"}
@@ -190,6 +246,66 @@ class EditorialTests(unittest.TestCase):
         other = {"title": "EIOPA evalúa el crecimiento del mercado mundial de reaseguros"}
         self.assertTrue(similar(first, revised))
         self.assertFalse(similar(first, other))
+
+    def test_release_paraphrases_stay_distinct_from_guides_and_security_notices(self):
+        pairs = (
+            ("Adeslas sube las primas un 8 %", "Adeslas subirá un 8 % las primas"),
+            ("Apple lanza iOS 26.2", "iOS 26.2 ya disponible"),
+            ("Apple publica iOS 26.2", "Ya puedes actualizar tu iPhone a iOS 26.2"),
+            ("Apple lanza iOS 26.2", "Apple releases iOS 26.2"),
+            ("Apple lanza macOS Tahoe 26.2", "macOS 26.2 is now available"),
+        )
+        for first, second in pairs:
+            with self.subTest(second):
+                self.assertTrue(similar({"title": first}, {"title": second}))
+        for title in (
+            "Apple lanza macOS 26.2", "Apple lanza iOS 26.2 beta", "Apple lanza iOS 26.2.1",
+            "Apple lanza iOS 26.2 e iPadOS 26.2", "CarPlay llega a iOS 26.2",
+            "Cómo configurar iOS 26.2", "Apple publica los fallos de seguridad de iOS 26.2",
+            "Problemas de batería tras actualizar a iOS 26.2",
+        ):
+            with self.subTest(title):
+                self.assertFalse(similar({"title": "Apple lanza iOS 26.2"}, {"title": title}))
+        self.assertFalse(similar({"title": pairs[0][0]}, {"title": "Mapfre subirá un 8 % las primas"}))
+
+    def test_preference_for_spanish_only_changes_duplicate_representatives(self):
+        with self.store.connect() as db:
+            english = article(db, "https://9to5mac.com/ios", "Ya se puede instalar la versión 26.2 de iOS",
+                              self.now, score=86)
+            db.execute("UPDATE article SET source='9to5mac', title_original='Apple releases iOS 26.2' WHERE id=?",
+                       (english,))
+            spanish = article(db, "https://www.applesfera.com/ios", "Apple lanza iOS 26.2", self.now, score=81)
+            db.execute("UPDATE article SET source='applesfera' WHERE id=?", (spanish,))
+            other = article(db, "https://example.com/privacy", "Cómo controlar tus datos en Safari", self.now, score=83)
+            config = settings(db)
+            for english_score, spanish_score, expected in (
+                (86, 81, [(other, 83), (spanish, 81)]),
+                (89, 81, [(other, 83), (spanish, 81)]),
+                (90, 81, [(english, 90), (other, 83)]),
+                (86, 79, [(english, 86), (other, 83)]),
+            ):
+                with self.subTest(english_score=english_score, spanish_score=spanish_score):
+                    db.executemany("UPDATE article SET score=? WHERE id=?", [(english_score, english), (spanish_score, spanish)])
+                    candidates = edition_candidates(db, self.now, config)
+                    self.assertEqual([(row["id"], row["score"]) for row in candidates], expected)
+            candidates = edition_candidates(db, self.now, config, minimum_score=72)
+            self.assertEqual([row["id"] for row in candidates], [english, other])
+
+    def test_does_not_translate_a_release_already_covered_by_a_qualified_spanish_source(self):
+        spanish = dict(url="https://www.apple.com/es/newsroom/ios", published=self.now,
+                       title="iOS 26.2 ya está disponible", summary="Guía de la actualización.",
+                       body="Aplica la actualización.", full_text=True)
+        english = dict(spanish, url="https://9to5mac.com/ios", title="Apple releases iOS 26.2")
+        feeds = [(SOURCES["apple-news"], [spanish], None), (SOURCES["9to5mac"], [english], None)]
+        with (
+            patch("engine.fetch_all", return_value=feeds),
+            patch("engine.scan_market", return_value=[]),
+            patch("engine.local_translate") as translate,
+        ):
+            ingest(self.store, self.now)
+        translate.assert_not_called()
+        with self.store.connect() as db:
+            self.assertEqual([row[0] for row in db.execute("SELECT url FROM article")], [spanish["url"]])
 
     def test_selection_gives_room_to_a_distinct_topic_when_scores_are_close(self):
         candidates = [
@@ -252,6 +368,16 @@ class EditorialTests(unittest.TestCase):
             changes = {entry["symbol"]: entry["change"] for entry in scan_market(now)}
         self.assertEqual((changes["NVDA"], changes["BTC"]), (-6.5, 6))
         self.assertNotIn("AVGO", changes)
+
+    def test_truncated_quote_does_not_hide_other_movements(self):
+        def quote(symbol, now):
+            if symbol == "AMD":
+                raise IncompleteRead(b"{")
+            return 6, "Últimas 24 h", now, "Mercado de prueba"
+
+        with patch("market.recent_change", side_effect=quote), self.assertLogs(level="WARNING"):
+            symbols = {item["symbol"] for item in scan_market(self.now)}
+        self.assertEqual(symbols, {BITCOIN, *STOCKS} - {"AMD"})
 
     def test_official_security_notices_are_recent_and_scope_specific(self):
         synology = dict(published=self.now, title="Synology-SA-26:79 DiskStation Manager",
@@ -367,6 +493,41 @@ class EditorialTests(unittest.TestCase):
         self.assertEqual(date_of_edition(before), "2026-03-28")
         self.assertEqual(date_of_edition(after), "2026-03-29")
 
+    def test_short_edition_fills_in_order_without_lowering_quality(self):
+        with self.store.connect() as db:
+            config = settings(db)
+            first = article(db, "https://example.com/first", "Una noticia disponible a mediodía", self.now, saved=True)
+            save_edition(db, self.now, config)
+            db.execute("UPDATE edition_article SET position=3 WHERE article=?", (first,))
+            db.execute("UPDATE article SET read_at=? WHERE id=?", (self.now, first))
+            for number, topic in enumerate(("tax", "insurance", "ai", "bitcoin", "synology")):
+                entry = article(db, f"https://example.com/{topic}", f"Actualidad de {topic}", self.now + 3600,
+                                score=92 - number, discovery=topic == "synology")
+                db.execute("UPDATE article SET topic=? WHERE id=?", (topic, entry))
+            low = article(db, "https://example.com/low", "Titular por debajo del umbral", self.now + 3600, score=79)
+            for check in (self.now + 3600, self.now + 7200):
+                save_edition(db, check, config)
+            rows = db.execute("SELECT * FROM edition_article ORDER BY position").fetchall()
+            self.assertEqual([row["position"] for row in rows], [3, 4, 5, 6, 7])
+            self.assertEqual(rows[0]["article"], first)
+            self.assertNotIn(low, [row["article"] for row in rows])
+            self.assertEqual(sum(row["discovery"] for row in rows), 1)
+            self.assertEqual(tuple(db.execute("SELECT saved, read_at FROM article WHERE id=?", (first,)).fetchone()),
+                             (1, self.now))
+
+    def test_short_edition_closes_at_the_end_of_the_local_day(self):
+        before_edition = self.now + 17 * 3600
+        with self.store.connect() as db:
+            config = settings(db)
+            first = article(db, "https://example.com/first", "Publicación de ayer", self.now)
+            save_edition(db, self.now, config)
+            next_item = article(db, "https://example.com/next", "Publicación de madrugada", before_edition)
+            save_edition(db, before_edition, config)
+            self.assertEqual([row[0] for row in db.execute("SELECT article FROM edition_article")], [first])
+            save_edition(db, before_edition + 3600, config)
+            self.assertEqual([tuple(row) for row in db.execute("SELECT day, article FROM edition_article ORDER BY day")],
+                             [(date_of_edition(self.now), first), (date_of_edition(before_edition + 3600), next_item)])
+
     def test_cleanup_protects_library_and_signal_identity(self):
         with self.store.connect() as db:
             past = self.now - 100 * 86400
@@ -392,6 +553,36 @@ class EditorialTests(unittest.TestCase):
 
 
 class DefensiveChecks(unittest.TestCase):
+    def test_trusted_hosts_keeps_direct_access_and_the_container_healthcheck(self):
+        with tempfile.TemporaryDirectory() as location, patch.dict(os.environ, {
+            "RADAR_AUTH_ENABLED": "0", "RADAR_TRUSTED_HOSTS": " nas.local, 192.168.1.20 , "
+        }):
+            client = create_app(location).test_client()
+            for url in ("http://nas.local:8787", "http://192.168.1.20:8787"):
+                with self.subTest(url=url):
+                    self.assertEqual(client.get("/", base_url=url).status_code, 200)
+            for url in ("http://127.0.0.1:8787", "http://localhost:8787"):
+                with self.subTest(url=url):
+                    self.assertEqual(client.get("/healthz", base_url=url).status_code, 200)
+            rejected = client.get("/", base_url="http://otra-direccion.test")
+            self.assertEqual(rejected.status_code, 400)
+            self.assertIn("dirección no está configurada", rejected.get_data(as_text=True))
+            self.assertFalse((Path(location) / "access.txt").exists())
+
+    def test_common_errors_are_in_spanish(self):
+        with tempfile.TemporaryDirectory() as location, patch.dict(os.environ, {"RADAR_AUTH_ENABLED": "0"}):
+            app = create_app(location)
+            client = app.test_client()
+            missing = client.get("/leer/999")
+            stale = client.post("/ajustes", data={"csrf": "obsoleto"})
+            self.assertEqual((missing.status_code, stale.status_code), (404, 403))
+            self.assertIn("Página no encontrada", missing.get_data(as_text=True))
+            self.assertIn("El formulario ha caducado", stale.get_data(as_text=True))
+            with patch.object(app.extensions["radar_store"], "connect", side_effect=sqlite3.OperationalError), self.assertLogs(app.logger, "ERROR"):
+                broken = client.get("/")
+            self.assertEqual(broken.status_code, 500)
+            self.assertIn("Algo ha fallado", broken.get_data(as_text=True))
+
     def test_syndicated_feed_keeps_only_configured_publisher(self):
         payload = b"""<rss><channel>
           <item><title>Nvidia presenta nuevos chips - El Economista</title>
