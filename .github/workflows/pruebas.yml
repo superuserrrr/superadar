@@ -20,4 +20,26 @@ jobs:
       - run: python -B -m unittest discover -s tests
       - run: sh -n scripts/actualizar-synology.sh
       - run: docker compose config --quiet
-      - run: docker build --platform linux/amd64 --build-arg ENABLE_TRANSLATION=0 .
+      - run: docker build --platform linux/amd64 --build-arg ENABLE_TRANSLATION=0 -t superradar:pruebas .
+      - name: Comprobar el arranque y el acceso directo
+        run: |
+          docker run -d --name superradar-pruebas --network none --read-only \
+            --cap-drop ALL --security-opt no-new-privileges=true --memory 1g --pids-limit 64 \
+            -v superradar-pruebas:/app/data -e RADAR_TRUSTED_HOSTS=127.0.0.1 superradar:pruebas
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if docker exec -i superradar-pruebas python - <<'PY'
+          from urllib.request import urlopen
+
+          base = "http://127.0.0.1:8787"
+          with urlopen(f"{base}/healthz", timeout=3) as health:
+              assert health.read() == b"ok"
+          with urlopen(f"{base}/", timeout=3) as edition:
+              assert edition.geturl() == f"{base}/"
+          PY
+            then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs superradar-pruebas
+          exit 1
