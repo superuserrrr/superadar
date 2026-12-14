@@ -27,8 +27,8 @@ APP_DIRECTORY = Path(__file__).resolve().parent
 DEFAULT_DATA = APP_DIRECTORY / "data"
 APP_VERSION = (APP_DIRECTORY / "VERSION").read_text(encoding="utf-8").strip()
 INTEGER_OPTIONS = {
-    "threshold": (0, 100), "target_max": (5, 10), "scan_hours": (1, 24),
-    "retention_days": (7, 365), "storage_mb": (50, 5000),
+    "threshold": (0, 100), "target_max": (5, 20), "interest_floor": (60, 100), "interest_max": (0, 15),
+    "scan_hours": (1, 24), "retention_days": (7, 365), "storage_mb": (50, 5000),
 }
 BOOLEAN_OPTIONS = ("learning", "cleanup", "foreign_official")
 SECTIONS = {"edicion", "biblioteca", "historial"}
@@ -224,9 +224,11 @@ def create_app(directory=None):
                 if day != edition_day and day not in days:
                     abort(404)
                 query = """
-                    SELECT a.*, e.discovery FROM edition_article e JOIN article a ON a.id=e.article
+                    SELECT a.*, e.discovery, i.article IS NOT NULL AS is_interest
+                    FROM edition_article e JOIN article a ON a.id=e.article
+                    LEFT JOIN edition_interest i ON i.article=e.article
                     WHERE e.day=? AND (NOT EXISTS (SELECT 1 FROM source_state s WHERE s.source=a.source AND blocked))
-                    ORDER BY e.position
+                    ORDER BY is_interest, e.position
                 """
                 rows = db.execute(query, (day,)).fetchall()
                 if current_edition:

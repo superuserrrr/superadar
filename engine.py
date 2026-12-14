@@ -72,16 +72,18 @@ SOFTWARE_VERSION = re.compile(
 )
 RELEASE_BEFORE = re.compile(
     r"\b(?:(?:lanza|publica|libera|releases|released)(?: oficialmente)?"
+    r"|llega|ya (?:esta )?disponible|novedades de|actualizacion de"
     r"|ya puedes (?:actualizar|instalar|descargar)(?: tu (?:iphone|ipad|mac))?(?: a)?)\s+$"
 )
-RELEASE_AFTER = re.compile(r"^\W*(?:ya (?:esta )?disponible|(?:is )?now available|is out)\b")
+RELEASE_AFTER = re.compile(r"^\W*(?:ya (?:esta )?disponible|(?:is )?now available|is (?:out|here|ready)"
+                           r"|has landed|rolls out|(?:is )?rolling out)\b")
 RELEASE_EXCLUSIONS = (
     "beta", "rc", "release candidate", "preview", "próximamente", "rumor", "expected", "podría",
     "guía", "cómo", "how to", "trucos", "problema", "problemas", "batería", "battery",
     "seguridad", "security", "vulnerabilidad", "vulnerability", "fallo", "parche", "corrige", "fixes", "cve",
 )
 APPLE_SUBJECTS = ("apple", "iphone", "ipad", "mac", "macbook", "imac", "ios", "ipados", "macos",
-                  "carplay", "safari", "airpods", "icloud", "app store")
+                  "carplay", "safari", "airpods", "siri", "icloud", "app store")
 APPLE_GUIDANCE = ("trucos", "configurar", "solucionar", "se arreglan", "how to fix", "troubleshoot",
                   "troubleshooting", "workaround", "permission warnings", "avisos de permisos")
 APPLE_SPECULATION = ("expected for", "is expected to", "per report", "report suggests", "se espera que apple",
@@ -151,6 +153,9 @@ class Store:
                     position INTEGER NOT NULL, discovery INTEGER NOT NULL, PRIMARY KEY(day, article),
                     UNIQUE(article)
                 );
+                CREATE TABLE IF NOT EXISTS edition_interest (
+                    article INTEGER PRIMARY KEY REFERENCES edition_article(article) ON DELETE CASCADE
+                );
                 CREATE TABLE IF NOT EXISTS source_state (
                     source TEXT PRIMARY KEY, blocked INTEGER NOT NULL DEFAULT 0,
                     checked INTEGER, items INTEGER, error TEXT
@@ -182,7 +187,7 @@ class Store:
 def settings(db):
     result = dict(PROFILE)
     result.update({row["key"]: json.loads(row["value"]) for row in db.execute("SELECT * FROM settings")})
-    topics = {key: dict(topic, priority=50, excluded=[]) for key, topic in TOPICS.items()}
+    topics = {key: dict(topic, priority=50, excluded=list(topic.get("excluded", ()))) for key, topic in TOPICS.items()}
     for row in db.execute("SELECT * FROM topic_settings"):
         topics[row["topic"]].update(priority=row["priority"], keywords=json.loads(row["keywords"]),
                                     excluded=row["excluded"].splitlines())
@@ -224,8 +229,8 @@ def nuclear_milestone(tokens):
         "conexión a la red", "entra en servicio", "commercial operation", "final investment decision",
         "decisión de inversión", "cierre definitivo", "abandono nuclear", "prórroga nuclear",
         "fusión nuclear", "nuclear fusion", "reactor modular", "reactores modulares", "nuclear accident",
-        "accidente nuclear",
-    ))
+        "accidente nuclear", "micromodular", "autorización de explotación", "cierre nuclear", "parada nuclear",
+    )) or (contains(tokens, "almaraz") and any(contains(tokens, term) for term in ("prórroga", "cierre")))
 
 
 def iaea_impact(title):
@@ -347,7 +352,8 @@ def rank(article, source, config, learned, now):
         "patrocinado", "sponsored", "no vas a creer", "no te lo pierdas", "grand slam",
         "te hará rico", "rentabilidad garantizada", "beneficios garantizados",
     ))
-    promotion = any(contains(title, word) for word in ("chollo", "ofertas en", "oferta del día", "cupón descuento"))
+    promotion = any(contains(title, word) for word in ("chollo", "ofertas en", "oferta del día", "cupón descuento",
+                                                   "sortea", "sorteo", "patrocina", "patrocinar", "patrocinio"))
     rumor = any(contains(title, word) for word in (
         "rumor", "rumors", "rumores", "filtración", "filtraciones", "leak", "leaks", "rumour", "rumours",
     ))
@@ -406,7 +412,7 @@ def rank(article, source, config, learned, now):
     )))
     reliability = source["quality"] + max(-20, min(8, source_weights[source["id"]] / 2))
     if topic in {"tax", "insurance"} and not official:
-        reliability -= 10
+        reliability -= 4
     age = max(0, now - article["published"])
     criteria = dict(affinity=clamp(64 + match + (config["topics"][topic]["priority"] - 50) * 0.45
                                   + adjustment + (4 if watching else 0)),
@@ -615,18 +621,28 @@ def save_edition(db, timestamp, config):
     if not db.in_transaction:
         db.execute("BEGIN IMMEDIATE")
     published = db.execute("""
-        SELECT e.position, e.discovery, a.topic, a.source, a.title
+        SELECT e.position, e.discovery, a.topic, a.source, a.title, i.article IS NOT NULL AS is_interest
         FROM edition_article e JOIN article a ON a.id=e.article
+        LEFT JOIN edition_interest i ON i.article=e.article
         WHERE e.day=?
     """, (day,)).fetchall()
-    limit = config["target_max"]
-    if published:
-        local = datetime.fromtimestamp(timestamp, ZoneInfo(PROFILE["timezone"]))
-        limit = min(config["target_min"], limit) - len(published)
-        if limit <= 0 or day != local.date().isoformat():
-            return
-    candidates = edition_candidates(db, timestamp, config)
-    chosen = select(candidates, limit, config["discovery_percent"], published=published)
+    local = datetime.fromtimestamp(timestamp, ZoneInfo(PROFILE["timezone"]))
+    if published and day != local.date().isoformat():
+        return
+    threshold = config["threshold"]
+    floor = min(threshold, config["interest_floor"])
+    main = [row for row in published if not row["is_interest"]]
+    interest = [row for row in published if row["is_interest"]]
+    main_slots = max(0, config["target_max"] - len(main))
+    interest_slots = max(0, config["interest_max"] - len(interest)) if floor < threshold else 0
+    if not (main_slots or interest_slots):
+        return
+    candidates = edition_candidates(db, timestamp, config, minimum_score=floor if interest_slots else threshold)
+    main_pool = [article for article in candidates if article["score"] >= threshold]
+    interest_pool = [article for article in candidates if article["score"] < threshold]
+    featured = select(main_pool, main_slots, config["discovery_percent"], published=main)
+    supplementary = select(interest_pool, interest_slots, config["discovery_percent"], published=interest)
+    chosen = featured + supplementary
     if not chosen:
         return
     by_id = {article["id"]: article for article in candidates}
@@ -639,6 +655,7 @@ def save_edition(db, timestamp, config):
     db.executemany("INSERT INTO edition_article VALUES (?, ?, ?, ?)",
                    [(day, article_id, position, discovery)
                     for position, (article_id, discovery) in enumerate(chosen, start)])
+    db.executemany("INSERT INTO edition_interest VALUES (?)", ((article_id,) for article_id, _ in supplementary))
 
 
 def local_translate(articles):
@@ -686,16 +703,27 @@ def ingest(store, now):
             notices[notice["source"]].append(notice)
     new = {}
     status = []
+    funnel = Counter()
     for source, entries, error in fetch_all(sources):
         status.append((source["id"], now, len(entries) if not error else None, error))
         if source["id"] in notices and not error:
             notices[source["id"]] = security_notices(source["id"], entries, now)
         for article in entries:
+            funnel["leidas"] += 1
             if not now - config["max_age_days"] * DAY <= article["published"] <= now:
+                funnel["antiguas"] += 1
                 continue
             if source["language"] == "en" and len(article["body"]) > TRANSLATED_BODY_LIMIT:
                 article = dict(article, full_text=False)
             ranked = rank(article, source, config, learned, now)
+            if not ranked:
+                funnel["sin_tema"] += 1
+            elif ranked["score"] >= config["threshold"]:
+                funnel["destacadas"] += 1
+            elif ranked["score"] >= config["interest_floor"]:
+                funnel["interes"] += 1
+            else:
+                funnel["bajo_minimo"] += 1
             if ranked and (article["url"] not in new or ranked["score"] > new[article["url"]]["score"]):
                 new[article["url"]] = ranked
 
@@ -706,16 +734,25 @@ def ingest(store, now):
         logging.exception("No se pudieron comprobar los movimientos de mercado")
         market_alerts = None
     translated = {}
+    threshold = config["threshold"]
+    translation_floor = threshold - 6
+    if config["interest_max"]:
+        translation_floor = min(translation_floor, config["interest_floor"])
     spanish = [article for article in new.values() if SOURCES[article["source"]]["language"] == "es"
-               and article["score"] >= config["threshold"]]
+               and article["score"] >= threshold]
     untranslated = sorted((dict(article, id=url) for url, article in new.items()
                            if SOURCES[article["source"]]["language"] == "en" and url not in known
-                           and article["score"] >= config["threshold"] - 6),
+                           and article["score"] >= translation_floor),
                           key=lambda article: (article["score"], article["published"]), reverse=True)
     untranslated = [article for article in untranslated if not any(
         local["score"] + SPANISH_MARGIN >= article["score"] and similar(local, article) for local in spanish
     )]
-    pending = [new[url] for url, _ in select(unique_headlines(untranslated), 12, config["discovery_percent"])]
+    unique = unique_headlines(untranslated)
+    featured = [article for article in unique if article["score"] >= threshold]
+    supplementary = [article for article in unique if article["score"] < threshold]
+    selected = select(featured, 12, config["discovery_percent"])
+    selected += select(supplementary, 12 - len(selected), config["discovery_percent"])
+    pending = [new[url] for url, _ in selected]
     translator_error = None
     if pending:
         try:
@@ -758,7 +795,7 @@ def ingest(store, now):
                     ON CONFLICT(article) DO UPDATE SET summary=excluded.summary
                     WHERE article_origin.summary <> excluded.summary
                 """, (record["id"], original_summary))
-        updates = {"last_scan": now, "translator_error": translator_error,
+        updates = {"last_scan": now, "translator_error": translator_error, "funnel": funnel,
                    "security_alerts": [notice for recent in notices.values() for notice in recent]}
         if market_alerts is not None:
             updates.update(market_alerts=market_alerts, market_scan=market_scan)

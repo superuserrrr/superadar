@@ -136,6 +136,14 @@ h3 { font-size: 1.08rem; margin-block: 1rem .5rem; }
 .archive p { color: var(--muted); }
 summary { cursor: pointer; font-weight: 500; }
 .news { min-width: 0; }
+.interest-heading {
+  margin: .85rem 0 0;
+  padding: .3rem .6rem;
+  border-left: 3px solid var(--orange);
+  background: var(--paper);
+  color: var(--muted);
+  font: 1rem var(--mono);
+}
 .panel, .empty { background: var(--paper); border: 1px solid var(--line); padding: clamp(1.15rem, 2.8vw, 1.9rem); box-shadow: 3px 3px 0 var(--shadow); }
 .story {
   display: grid;

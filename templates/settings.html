@@ -9,7 +9,7 @@
     <form method="post" action="{{ url_for('update_options', operation='guardar') }}">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <div class="fields">
-      {% for key, label in [('threshold','Umbral editorial /100'), ('target_max','Máximo por edición'), ('scan_hours','Horas entre escaneos'), ('retention_days','Días de conservación'), ('storage_mb','Presupuesto en MB')] %}
+      {% for key, label in [('threshold','Umbral editorial /100'), ('target_max','Máximo de destacadas'), ('interest_floor','Mínimo «También de interés»'), ('interest_max','Máximo «También de interés»'), ('scan_hours','Horas entre escaneos'), ('retention_days','Días de conservación'), ('storage_mb','Presupuesto en MB')] %}
         <label>{{ label }} <input type="number" name="{{ key }}" value="{{ config[key] }}" min="{{ limits[key][0] }}" max="{{ limits[key][1] }}" required></label>
       {% endfor %}
       </div>
@@ -56,6 +56,9 @@
       <input type="hidden" name="csrf" value="{{ csrf }}"><button>Escanear ahora</button>
     </form>
   </div>
+  {% if config.funnel %}
+  <p class="muted">Último escaneo · {{ config.funnel.leidas or 0 }} entradas · {{ config.funnel.antiguas or 0 }} fuera del periodo · {{ config.funnel.sin_tema or 0 }} filtradas · {{ config.funnel.bajo_minimo or 0 }} bajo el mínimo · {{ config.funnel.interes or 0 }} candidatas de interés · {{ config.funnel.destacadas or 0 }} candidatas destacadas.</p>
+  {% endif %}
   {% if config.translator_error %}<p role="status" class="notice">{{ config.translator_error }}</p>{% endif %}
   <p><a href="{{ url_for('reddit') }}">Ver comunidades de Reddit ↗</a></p>
   <ul class="source-list">

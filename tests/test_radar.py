@@ -124,6 +124,7 @@ class EditorialTests(unittest.TestCase):
             self.assertLess(vague["score"], config["threshold"])
             self.assertEqual(score("Las aseguradoras suben la prima", "segurosnews")["topic"], "insurance")
             self.assertEqual(score("Cuotas de autónomos para 2027", "boe")["topic"], "tax")
+            self.assertIsNone(score("Estoy seguro de que suben los tipos", "segurosnews"))
             self.assertEqual(score("Se regula la deducción por alquiler de vivienda", "boe")["topic"], "tax")
             self.assertEqual(score("Plazo de presentación de autoliquidaciones", "aeat")["topic"], "tax")
             self.assertIsNone(score("Premios del sorteo de la lotería de Navidad", "aeat"))
@@ -254,6 +255,7 @@ class EditorialTests(unittest.TestCase):
             ("Apple publica iOS 26.2", "Ya puedes actualizar tu iPhone a iOS 26.2"),
             ("Apple lanza iOS 26.2", "Apple releases iOS 26.2"),
             ("Apple lanza macOS Tahoe 26.2", "macOS 26.2 is now available"),
+            ("Llega iOS 26.2", "iOS 26.2 is rolling out"),
         )
         for first, second in pairs:
             with self.subTest(second):
@@ -407,6 +409,29 @@ class EditorialTests(unittest.TestCase):
             self.assertEqual(settings(db)["last_scan"], self.now)
             self.assertEqual(db.execute("SELECT title FROM article").fetchone()[0], entry["title"])
 
+    def test_scans_count_candidates_by_threshold(self):
+        source = SOURCES["apple-news"]
+        scores = {"Destacada": 84, "De interés": 74, "Por debajo": 73.9}
+        entries = [dict(url=f"https://example.com/{index}", title=title, summary="", body="", full_text=False,
+                        published=self.now if title != "Antigua" else self.now - 10 * 86400)
+                   for index, title in enumerate((*scores, "Filtrada", "Antigua"))]
+
+        def result(entry, source, config, learned, now):
+            if entry["title"] in scores:
+                return dict(entry, source=source["id"], topic="apple", keywords="[]", score=scores[entry["title"]],
+                            reason="Afinidad", discover=False, kind="Publicación")
+            return None
+
+        with (
+            patch("engine.fetch_all", return_value=[(source, entries, None)]),
+            patch("engine.scan_market", return_value=[]),
+            patch("engine.rank", side_effect=result),
+        ):
+            ingest(self.store, self.now)
+        with self.store.connect() as db:
+            self.assertEqual(settings(db)["funnel"], dict(leidas=5, antiguas=1, sin_tema=1, bajo_minimo=1,
+                                                          interes=1, destacadas=1))
+
     def test_failed_scan_waits_before_retrying_and_can_publish_from_storage(self):
         with self.store.connect() as db:
             entry = article(db, "https://example.com/available", "Disponible en SQLite", self.now)
@@ -467,10 +492,12 @@ class EditorialTests(unittest.TestCase):
             rows = db.execute("SELECT article, discovery FROM edition_article").fetchall()
             ids = {row["article"] for row in rows}
             self.assertIn(lead, ids)
-            self.assertFalse(ids.intersection({revised, old, low}))
-            self.assertEqual((len(rows), sum(row["discovery"] for row in rows)), (10, 2))
+            self.assertFalse(ids.intersection({revised, old}))
+            # 79 puntos: entra aparte, en «También de interés».
+            self.assertIn(low, ids)
+            self.assertEqual((len(rows), sum(row["discovery"] for row in rows)), (11, 2))
             save_edition(db, self.now, settings(db))
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM edition_article").fetchone()[0], 10)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM edition_article").fetchone()[0], 11)
 
     def test_an_article_from_a_blocked_publisher_still_prevents_repeats(self):
         with self.store.connect() as db:
@@ -493,6 +520,32 @@ class EditorialTests(unittest.TestCase):
         self.assertEqual(date_of_edition(before), "2026-03-28")
         self.assertEqual(date_of_edition(after), "2026-03-29")
 
+    def test_interest_items_never_take_main_slots(self):
+        with self.store.connect() as db:
+            config = dict(settings(db), target_max=5, interest_max=2)
+            for number, topic in enumerate(("tax", "insurance", "ai", "bitcoin")):
+                entry = article(db, f"https://example.com/i{number}", f"Aviso medio de {topic}", self.now, score=76)
+                db.execute("UPDATE article SET topic=? WHERE id=?", (topic, entry))
+            save_edition(db, self.now, config)
+            supplement = [row[0] for row in db.execute("SELECT article FROM edition_interest ORDER BY article")]
+            self.assertEqual(len(supplement), 2)
+            late = article(db, "https://example.com/late", "Hito posterior muy relevante", self.now + 3600, score=91)
+            save_edition(db, self.now + 3600, config)
+            self.assertEqual([row[0] for row in db.execute("SELECT article FROM edition_article ORDER BY position")],
+                             [*supplement, late])
+            self.assertEqual([row[0] for row in db.execute("SELECT article FROM edition_interest ORDER BY article")], supplement)
+
+    def test_below_floor_is_never_published(self):
+        with self.store.connect() as db:
+            article(db, "https://example.com/weak", "Titular flojo", self.now, score=73.9)
+            save_edition(db, self.now, settings(db))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM edition_article").fetchone()[0], 0)
+            next_item = article(db, "https://example.com/near", "Titular de interés", self.now, score=74)
+            save_edition(db, self.now, dict(settings(db), interest_max=0))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM edition_article").fetchone()[0], 0)
+            save_edition(db, self.now, settings(db))
+            self.assertEqual([row[0] for row in db.execute("SELECT article FROM edition_interest")], [next_item])
+
     def test_short_edition_fills_in_order_without_lowering_quality(self):
         with self.store.connect() as db:
             config = settings(db)
@@ -508,9 +561,10 @@ class EditorialTests(unittest.TestCase):
             for check in (self.now + 3600, self.now + 7200):
                 save_edition(db, check, config)
             rows = db.execute("SELECT * FROM edition_article ORDER BY position").fetchall()
-            self.assertEqual([row["position"] for row in rows], [3, 4, 5, 6, 7])
+            self.assertEqual([row["position"] for row in rows], [3, 4, 5, 6, 7, 8, 9])
             self.assertEqual(rows[0]["article"], first)
-            self.assertNotIn(low, [row["article"] for row in rows])
+            # 79 puntos: entra en «También de interés», no en destacadas.
+            self.assertEqual([row[0] for row in db.execute("SELECT article FROM edition_interest")], [low])
             self.assertEqual(sum(row["discovery"] for row in rows), 1)
             self.assertEqual(tuple(db.execute("SELECT saved, read_at FROM article WHERE id=?", (first,)).fetchone()),
                              (1, self.now))
@@ -553,6 +607,27 @@ class EditorialTests(unittest.TestCase):
 
 
 class DefensiveChecks(unittest.TestCase):
+    def test_interest_block_keeps_its_published_items_when_settings_change(self):
+        with tempfile.TemporaryDirectory() as location, patch.dict(os.environ, {"RADAR_AUTH_ENABLED": "0"}):
+            app = create_app(location)
+            client = app.test_client()
+            now = int(time.time())
+            with app.extensions["radar_store"].connect() as db:
+                article(db, "https://example.com/interest", "Una noticia cercana al umbral", now, score=79.9)
+                article(db, "https://example.com/feature", "La destacada de esta edición", now)
+                save_edition(db, now, settings(db))
+            self.assertEqual(client.get("/").status_code, 200)
+            with client.session_transaction() as browser:
+                csrf = browser["csrf"]
+            saved = client.post("/ajustes/guardar", data=dict(csrf=csrf, threshold=70, target_max=20,
+                                interest_floor=65, interest_max=8, scan_hours=3, retention_days=90, storage_mb=1000))
+            self.assertEqual(saved.status_code, 303)
+            html = client.get("/").get_data(as_text=True)
+            self.assertEqual(html.count("También de interés"), 1)
+            self.assertLess(html.index("La destacada de esta edición"), html.index("También de interés"))
+            self.assertLess(html.index("También de interés"), html.index("Una noticia cercana al umbral"))
+            self.assertIn("79,9/100", html)
+
     def test_trusted_hosts_keeps_direct_access_and_the_container_healthcheck(self):
         with tempfile.TemporaryDirectory() as location, patch.dict(os.environ, {
             "RADAR_AUTH_ENABLED": "0", "RADAR_TRUSTED_HOSTS": " nas.local, 192.168.1.20 , "

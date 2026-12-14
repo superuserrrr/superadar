@@ -90,12 +90,15 @@
     </aside>
     <section class="news" aria-label="{{ page_name }}">
       {% for article in rows %}
+      {% if section == 'edicion' and article.is_interest and (loop.first or not loop.previtem.is_interest) %}
+      <h2 class="interest-heading">También de interés</h2>
+      {% endif %}
       <article class="story" id="publicacion-{{ article.id }}">
         <div class="story-body">
           <div class="story-meta"><span class="eyebrow">{{ topics[article.topic].name }}</span>{% if article.discovery %}<span class="tag">Descubrimiento</span>{% endif %}{% if article.saved %}<span class="tag">Guardado</span>{% endif %}{% if article.read_at %}<span class="tag">Leído</span>{% endif %}</div>
           <h2><a href="{{ url_for('reader', article_id=article.id, **origin) }}">{{ article.title }}</a></h2>
           {% if article.summary %}<p class="story-summary">{{ article.summary|truncate(225, true, '…') }}</p>{% endif %}
-          <div class="story-byline"><span>{{ sources.get(article.source, {}).get('name', article.source) }}</span><span>{{ article.published|fecha }}</span><span title="Puntuación editorial">{{ article.score|round|int }}/100</span></div>
+          <div class="story-byline"><span>{{ sources.get(article.source, {}).get('name', article.source) }}</span><span>{{ article.published|fecha }}</span><span title="Puntuación editorial">{{ '%g'|format(article.score)|replace('.', ',') }}/100</span></div>
         </div>
         {% if section == 'edicion' %}{{ reactions(article, origin, from_listing=true) }}{% endif %}
       </article>

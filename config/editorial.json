@@ -8,6 +8,8 @@
   "storage_mb": 1000,
   "discovery_percent": 20,
   "threshold": 80,
+  "interest_floor": 74,
+  "interest_max": 8,
   "learning": true,
   "cleanup": true,
   "foreign_official": true,
@@ -16,22 +18,23 @@
   "topics": {
     "apple": {
       "name": "iOS y macOS",
-      "keywords": ["ios", "macos", "ipados", "iphone", "mac", "macbook", "macbook air", "macbook pro", "mac mini", "mac studio", "imac", "mac pro", "ipad", "carplay", "safari", "productividad", "utilidad", "atajos", "shortcuts", "open source", "app store", "aplicaciones", "automatización"],
+      "keywords": ["ios", "macos", "ipados", "iphone", "mac", "macbook", "macbook air", "macbook pro", "mac mini", "mac studio", "imac", "mac pro", "ipad", "carplay", "safari", "productividad", "utilidad", "atajos", "shortcuts", "open source", "app store", "aplicaciones", "automatización", "apple", "siri", "airpods", "apple watch", "apple intelligence"],
+      "excluded": ["apple tv", "fondo de pantalla", "fondos de pantalla"],
       "aliases": {"macos": ["mac os", "os x"], "iphone": ["iphones"], "macbook": ["macbooks"], "utilidad": ["utilidades"], "atajos": ["atajo"], "aplicaciones": ["aplicación"]}
     },
     "ai": {
       "name": "Inteligencia artificial",
-      "keywords": ["inteligencia artificial", "chatgpt", "claude", "gemini", "agente", "agents", "automatización", "openai", "ollama", "llm", "inferencia", "modelo local", "codex", "nvidia", "chips de ia"],
+      "keywords": ["inteligencia artificial", "chatgpt", "claude", "gemini", "agente", "agents", "automatización", "openai", "ollama", "llm", "inferencia", "modelo local", "codex", "nvidia", "chips de ia", "ia", "gpt", "anthropic", "copilot", "deepmind"],
       "aliases": {"agente": ["agentes"], "agents": ["agent"], "llm": ["llms"], "modelo local": ["modelos locales", "local model", "local models"], "chips de ia": ["chip de ia"]}
     },
     "bitcoin": {
       "name": "Bitcoin",
-      "keywords": ["bitcoin", "lightning network", "autocustodia", "minería", "wallet", "adopción institucional", "reserva estratégica", "bip", "bitcoin core", "seguridad de la red", "satoshi"],
+      "keywords": ["bitcoin", "lightning network", "autocustodia", "minería", "wallet", "adopción institucional", "reserva estratégica", "bip", "bitcoin core", "seguridad de la red", "satoshi", "btc"],
       "aliases": {"wallet": ["wallets", "monedero", "monederos"], "minería": ["mining"], "reserva estratégica": ["reservas estratégicas"]}
     },
     "tax": {
       "name": "Fiscalidad española",
-      "keywords": ["irpf", "agencia tributaria", "fiscalidad", "deducción", "tributario", "impuesto", "renta", "alquiler", "autónomos", "criptomonedas", "cataluña", "inversiones", "retenciones", "iva", "autoliquidación", "calendario del contribuyente"],
+      "keywords": ["irpf", "agencia tributaria", "fiscalidad", "deducción", "tributario", "impuesto", "renta", "alquiler", "autónomos", "criptomonedas", "cataluña", "inversiones", "retenciones", "iva", "autoliquidación", "calendario del contribuyente", "hacienda"],
       "aliases": {
         "deducción": ["deducciones"], "tributario": ["tributaria", "tributarios", "tributarias", "tributación"],
         "impuesto": ["impuestos"], "autónomos": ["autónomo", "trabajadores por cuenta propia"],
@@ -43,13 +46,13 @@
     },
     "insurance": {
       "name": "Sector asegurador",
-      "keywords": ["seguros", "aseguradora", "mediación", "corredores", "adeslas", "segurcaixa", "dgsfp", "unespa", "cobertura", "primas", "reaseguro", "mutua", "solvencia"],
+      "keywords": ["seguros", "aseguradora", "mediación", "corredores", "adeslas", "segurcaixa", "dgsfp", "unespa", "cobertura", "primas", "reaseguro", "mutua", "solvencia", "el seguro", "póliza", "mapfre", "planes médicos"],
       "aliases": {"aseguradora": ["aseguradoras", "asegurador", "aseguradores"], "corredores": ["corredor"], "cobertura": ["coberturas"], "primas": ["prima"], "reaseguro": ["reaseguros"], "seguros": ["seguro del hogar", "seguro de hogar", "seguro de salud", "seguro de vida", "seguro de coche", "seguro de auto", "seguro obligatorio"]},
       "watchlist": ["adeslas", "segurcaixa"]
     },
     "nuclear": {
       "name": "Energía nuclear",
-      "keywords": ["energía nuclear", "nuclear energy", "nuclear power", "uranio", "uranium", "reactor", "smr", "nuke", "nukl", "centrales nucleares", "iaea", "oiea", "small modular reactor"],
+      "keywords": ["energía nuclear", "nuclear energy", "nuclear power", "uranio", "uranium", "reactor", "smr", "nuke", "nukl", "centrales nucleares", "iaea", "oiea", "small modular reactor", "central nuclear", "almaraz", "nuclear"],
       "aliases": {"reactor": ["reactores", "reactors"], "smr": ["smrs", "reactor modular", "reactores modulares"], "centrales nucleares": ["central nuclear"], "small modular reactor": ["small modular reactors"]}
     },
     "quantum": {
