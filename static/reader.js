@@ -1,3 +1,9 @@
+const refresh = document.getElementById("page-refresh");
+if (refresh) {
+  refresh.addEventListener("click", () => window.location.reload());
+  refresh.hidden = false;
+}
+
 const alerts = document.querySelector(".alerts-fold");
 if (alerts) {
   const wide = matchMedia("(min-width: 521px)");

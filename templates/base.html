@@ -17,14 +17,17 @@
   <header class="top">
     <div class="top-inner">
       <a class="brand" href="{{ url_for('listing') }}"><img class="mark" src="{{ url_for('static', filename='pixel-cup.png') }}" width="36" height="36" alt="">Super<span>Radar</span></a>
-      <label class="theme-control" hidden>
-        <span>Tema</span>
-        <select id="theme-select">
-          <option value="system">Sistema</option>
-          <option value="light">Claro</option>
-          <option value="dark">Oscuro</option>
-        </select>
-      </label>
+      <div class="top-tools">
+        <label class="theme-control" hidden>
+          <span>Tema</span>
+          <select id="theme-select">
+            <option value="system">Sistema</option>
+            <option value="light">Claro</option>
+            <option value="dark">Oscuro</option>
+          </select>
+        </label>
+        <button id="page-refresh" class="page-refresh" type="button" aria-label="Actualizar página" title="Actualizar página" hidden>↻</button>
+      </div>
       {% if session.authenticated or not radar_auth_enabled %}
       <nav aria-label="Navegación principal">
         <a href="{{ url_for('listing') }}" {% if section == 'edicion' or article %}aria-current="page"{% endif %}>Mi edición</a>
