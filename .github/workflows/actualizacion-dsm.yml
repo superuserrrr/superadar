@@ -1,0 +1,105 @@
+name: Imagen SuperRadar para DSM
+
+on:
+  push:
+    branches: [codex/superradar-0.1.7-imagen]
+
+permissions:
+  contents: read
+
+jobs:
+  imagen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      RADAR_ARCHIVE: superradar-0.1.7-actualizacion-amd64.tar
+      RADAR_IMAGE: superradar:0.1.7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Construir la imagen completa con traducción local
+        run: |
+          set -o pipefail
+          revision=$(git rev-parse HEAD^)
+          docker buildx create --use --name superradar-dsm --driver docker-container
+          git archive "$revision" | docker buildx build --platform linux/amd64 --provenance=false \
+            --build-arg ENABLE_TRANSLATION=1 --label "org.opencontainers.image.revision=$revision" \
+            --label org.opencontainers.image.version=0.1.7 \
+            --output "type=docker,dest=$RADAR_ARCHIVE,compression=gzip,force-compression=true" \
+            -t "$RADAR_IMAGE" -
+          ls -lh "$RADAR_ARCHIVE"
+          sha256sum "$RADAR_ARCHIVE"
+      - name: Importar el TAR y probar el acceso directo
+        run: |
+          docker load -i "$RADAR_ARCHIVE"
+          docker run -d --name radar-dsm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges=true --memory 1g --pids-limit 64 \
+            -v radar-dsm:/app/data -e RADAR_AUTH_ENABLED=0 -e CT2_FORCE_CPU_ISA=GENERIC "$RADAR_IMAGE"
+          for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            if docker exec -i radar-dsm python - <<'PY'
+          from urllib.request import urlopen
+
+          base = "http://127.0.0.1:8787"
+          with urlopen(f"{base}/healthz", timeout=3) as health:
+              assert health.read() == b"ok"
+          with urlopen(f"{base}/", timeout=3) as edition:
+              assert edition.geturl() == f"{base}/"
+              assert b"0.1.7" in edition.read()
+          PY
+            then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs radar-dsm
+          exit 1
+      - name: Descartar y recuperar un titular desde la edición
+        run: |
+          docker exec -i radar-dsm python - <<'PY'
+          import time
+          from app import create_app
+          from engine import save_edition, settings
+
+          now = int(time.time())
+          app = create_app("/app/data/prueba-descartar")
+          story = "Atajos para personalizar el iPhone"
+          with app.extensions["radar_store"].connect() as db:
+              article = db.execute("""
+                  INSERT INTO article(url,source,topic,published,title,summary,body,full_text,translated,
+                                      title_original,keywords,score,reason,discover,kind)
+                  VALUES ('https://example.test/atajos','apple-news','apple',?,?,'','',0,0,?,
+                          '[]',92,'Afinidad',0,'Publicación')
+              """, (now, story, story)).lastrowid
+              save_edition(db, now, settings(db))
+
+          client = app.test_client()
+          initial = client.get("/").get_data(as_text=True)
+          assert story in initial and f"/edicion/{article}/descartar" in initial
+          with client.session_transaction() as browser:
+              data = {"csrf": browser["csrf"]}
+          dismissed = client.post(f"/edicion/{article}/descartar", data=data, follow_redirects=True)
+          assert dismissed.status_code == 200 and story not in dismissed.get_data(as_text=True)
+          assert story in client.get("/?descartadas=1").get_data(as_text=True)
+          restored = client.post(f"/edicion/{article}/recuperar", data=data, follow_redirects=True)
+          assert restored.status_code == 200 and story in restored.get_data(as_text=True)
+          PY
+      - name: Probar el modelo local en modo de CPU genérica
+        run: |
+          docker exec -i radar-dsm python - <<'PY'
+          from engine import local_translate
+
+          result, = local_translate([dict(title="Apple releases a new security update.",
+                                          summary="The update is now available.", body="Install the update.")])
+          assert "seguridad" in result[0].lower(), result
+          assert all(result), result
+          print(result[0])
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: superradar-0.1.7-actualizacion-amd64
+          path: ${{ env.RADAR_ARCHIVE }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
