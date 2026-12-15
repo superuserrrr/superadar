@@ -3,7 +3,7 @@
 {% block title %}{{ article.title }} · SuperRadar{% endblock %}
 {% block main_class %}reading{% endblock %}
 {% block content %}
-  <a class="back" href="{{ back_url }}">← {{ {'edicion': 'Mi edición', 'biblioteca': 'Biblioteca', 'historial': 'Historial', 'descartadas': 'Descartadas'}[origin.get('origen', 'edicion')] }}</a>
+  <a class="back" href="{{ back_url }}">← {{ 'Descartadas de la edición' if origin.get('descartadas') else {'edicion': 'Mi edición', 'biblioteca': 'Biblioteca', 'historial': 'Historial', 'descartadas': 'Descartadas'}[origin.get('origen', 'edicion')] }}</a>
   <article>
     <header class="reader-head">
       <p class="eyebrow">{{ topics[article.topic].name }}</p>

@@ -1,5 +1,6 @@
-{% macro reactions(article, origin, from_listing=false) %}
-<div class="reactions" role="group" aria-label="Valorar publicación" id="valoracion-{{ article.id }}">
+{% macro reactions(article, origin, from_listing=false, adjacent=none) %}
+{% set in_edition = from_listing and origin.origen == 'edicion' %}
+<div class="reactions" role="group" aria-label="{{ 'Acciones de publicación' if in_edition else 'Valorar publicación' }}" id="valoracion-{{ article.id }}">
   {% for action, icon, label, short in [('more', '+', 'Me interesa', 'Interesa'), ('less', '−', 'No me interesa', 'No interesa'), ('quality', '!', 'Poca calidad', 'Poca calidad')] %}
   {% set selected = article.reaction == action %}
   <form method="post" action="{{ url_for('article_action', article_id=article.id, action='unreact' if selected else action, **origin) }}">
@@ -10,5 +11,15 @@
     </button>
   </form>
   {% endfor %}
+  {% if in_edition %}
+  <form method="post" action="{{ url_for('edition_dismissal', article_id=article.id, dismissed=not article.is_dismissed, **origin) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if adjacent %}<input type="hidden" name="siguiente" value="{{ adjacent.id }}">{% endif %}
+    <button>
+      <span class="reaction-icon" aria-hidden="true">{{ '↩' if article.is_dismissed else '×' }}</span>
+      {{ 'Recuperar' if article.is_dismissed else 'Descartar' }}
+    </button>
+  </form>
+  {% endif %}
 </div>
 {% endmacro %}

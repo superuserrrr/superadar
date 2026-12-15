@@ -242,6 +242,7 @@ label { display: grid; gap: .35rem; font-weight: 500; }
 
 .reactions {
   display: flex;
+  flex-wrap: wrap;
   gap: .26rem;
 }
 .reading .reactions { margin-top: .85rem; }

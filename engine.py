@@ -156,6 +156,9 @@ class Store:
                 CREATE TABLE IF NOT EXISTS edition_interest (
                     article INTEGER PRIMARY KEY REFERENCES edition_article(article) ON DELETE CASCADE
                 );
+                CREATE TABLE IF NOT EXISTS edition_dismissal (
+                    article INTEGER PRIMARY KEY REFERENCES edition_article(article) ON DELETE CASCADE
+                );
                 CREATE TABLE IF NOT EXISTS source_state (
                     source TEXT PRIMARY KEY, blocked INTEGER NOT NULL DEFAULT 0,
                     checked INTEGER, items INTEGER, error TEXT

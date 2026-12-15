@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "reactions.html" import reactions with context %}
-{% set page_name = {'edicion': 'Mi edición', 'biblioteca': 'Biblioteca', 'historial': 'Historial'}[section] %}
+{% set page_name = 'Descartadas de la edición' if show_dismissed else {'edicion': 'Mi edición', 'biblioteca': 'Biblioteca', 'historial': 'Historial'}[section] %}
 {% block title %}{{ page_name }} · SuperRadar{% endblock %}
 {% block main_class %}section-page{% endblock %}
 {% block content %}
@@ -14,23 +14,26 @@
     {% if section == 'edicion' %}
     <div class="edition-meta">
       <span>
-        {% if current_edition and not include_read %}
+        {% if current_edition and not (include_read or show_dismissed) %}
           {{ rows|length }} {{ 'pendiente' if rows|length == 1 else 'pendientes' }}
         {% else %}
           {{ rows|length }} {{ 'publicación' if rows|length == 1 else 'publicaciones' }}
         {% endif %}
-        {% if current_edition and read_count %}
+        {% if current_edition and read_count and not show_dismissed %}
           · <a href="{{ url_for('listing', dia=day, tema=topic or none, leidas=none if include_read else '1') }}">{{ 'Ocultar leídas' if include_read else 'Incluir leídas' }}</a>
         {% endif %}
+        {% if dismissed_count or show_dismissed %}
+          · <a href="{{ url_for('listing', dia=day, tema=topic or none, leidas=origin.get('leidas'), descartadas=none if show_dismissed else '1') }}">{{ 'Volver a la edición' if show_dismissed else 'Ver descartadas' }}</a>
+        {% endif %}
       </span>
-      {% if config.last_scan %}<span>Último escaneo · {{ config.last_scan|fecha }}</span>{% endif %}
+      {% if config.last_scan and not show_dismissed %}<span>Último escaneo · {{ config.last_scan|fecha }}</span>{% endif %}
     </div>
     {% endif %}
   </div>
-  {% if current_edition and scan_stale %}
+  {% if current_edition and not show_dismissed and scan_stale %}
   <p class="notice">El último escaneo lleva varias horas sin actualizarse. <a href="{{ url_for('options') }}#fuentes">Ver fuentes</a></p>
   {% endif %}
-  {% if current_edition and (market_alerts or security_alerts) %}
+  {% if current_edition and not show_dismissed and (market_alerts or security_alerts) %}
   <details class="alerts-fold">
   <summary>
     {% if security_alerts %}<span>{{ security_alerts|length }} {{ 'aviso' if security_alerts|length == 1 else 'avisos' }} de seguridad</span>{% endif %}
@@ -68,12 +71,12 @@
     <aside aria-label="Filtros">
       <nav class="topic-nav" aria-label="Temáticas">
         <h2>Temáticas</h2>
-        <a href="{{ url_for('listing', section=section, dia=origin.get('dia'), leidas=origin.get('leidas')) }}" {% if not topic %}aria-current="true"{% endif %}>
-          <span>Todas</span>{% if current_edition %}<span class="topic-count" title="Pendientes">{{ pending_counts.values()|sum }}</span>{% endif %}
+        <a href="{{ url_for('listing', section=section, dia=origin.get('dia'), leidas=origin.get('leidas'), descartadas=origin.get('descartadas')) }}" {% if not topic %}aria-current="true"{% endif %}>
+          <span>Todas</span>{% if current_edition and not show_dismissed %}<span class="topic-count" title="Pendientes">{{ pending_counts.values()|sum }}</span>{% endif %}
         </a>
         {% for key, info in topics.items() %}
-        <a href="{{ url_for('listing', section=section, tema=key, dia=origin.get('dia'), leidas=origin.get('leidas')) }}" {% if topic == key %}aria-current="true"{% endif %}>
-          <span>{{ info.name }}</span>{% if current_edition %}<span class="topic-count" title="Pendientes">{{ pending_counts[key] }}</span>{% endif %}
+        <a href="{{ url_for('listing', section=section, tema=key, dia=origin.get('dia'), leidas=origin.get('leidas'), descartadas=origin.get('descartadas')) }}" {% if topic == key %}aria-current="true"{% endif %}>
+          <span>{{ info.name }}</span>{% if current_edition and not show_dismissed %}<span class="topic-count" title="Pendientes">{{ pending_counts[key] }}</span>{% endif %}
         </a>
         {% endfor %}
       </nav>
@@ -100,13 +103,19 @@
           {% if article.summary %}<p class="story-summary">{{ article.summary|truncate(225, true, '…') }}</p>{% endif %}
           <div class="story-byline"><span>{{ sources.get(article.source, {}).get('name', article.source) }}</span><span>{{ article.published|fecha }}</span><span title="Puntuación editorial">{{ '%g'|format(article.score)|replace('.', ',') }}/100</span></div>
         </div>
-        {% if section == 'edicion' %}{{ reactions(article, origin, from_listing=true) }}{% endif %}
+        {% if section == 'edicion' %}
+        {{ reactions(article, origin, from_listing=true, adjacent=loop.nextitem or loop.previtem) }}
+        {% endif %}
       </article>
       {% else %}
       <div class="empty">
-        {% if current_edition and read_count %}
+        {% if show_dismissed %}
+          <h2>No hay publicaciones descartadas{{ ' en esta temática' if topic else '' }}</h2>
+        {% elif dismissed_count or (current_edition and read_count) %}
           <h2>{{ 'Estás al día en esta temática' if topic else 'Estás al día' }}</h2>
+          {% if read_count %}
           <p>Vuelve a las noticias leídas desde <a href="{{ url_for('listing', section='historial', tema=topic or none) }}">Historial</a>.</p>
+          {% endif %}
         {% elif section == 'edicion' %}
           <h2>{{ 'Esta temática no tiene publicaciones en la edición' if topic else 'La edición todavía está vacía' }}</h2>
           <p>{{ 'La selección solo incluye publicaciones que superan tu filtro editorial.' if config.last_scan else 'La primera edición se prepara tras el escaneo inicial.' }}</p>

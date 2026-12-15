@@ -45,6 +45,7 @@ def reading_origin():
     if section == "edicion":
         origin["dia"] = request.args.get("dia")
         origin["leidas"] = "1" if request.args.get("leidas") == "1" else None
+        origin["descartadas"] = "1" if request.args.get("descartadas") == "1" else None
     else:
         origin["pagina"] = request.args.get("pagina", type=int)
     return origin
@@ -55,7 +56,8 @@ def return_to_listing(origin, anchor=None):
     if section == "descartadas":
         return url_for("discarded", _anchor=anchor)
     return url_for("listing", section=section, tema=origin.get("tema"), dia=origin.get("dia"),
-                   leidas=origin.get("leidas"), pagina=origin.get("pagina"), _anchor=anchor)
+                   leidas=origin.get("leidas"), descartadas=origin.get("descartadas"),
+                   pagina=origin.get("pagina"), _anchor=anchor)
 
 
 def local_password(directory):
@@ -209,6 +211,7 @@ def create_app(directory=None):
         if topic and topic not in TOPICS:
             abort(404)
         include_read = request.args.get("leidas") == "1"
+        show_dismissed = section == "edicion" and request.args.get("descartadas") == "1"
         now = int(time.time())
         with store.connect() as db:
             config = settings(db)
@@ -216,6 +219,7 @@ def create_app(directory=None):
             day = request.args.get("dia", edition_day)
             current_edition = section == "edicion" and day == edition_day
             read_count = 0
+            dismissed_count = 0
             page = 1
             pending_counts = Counter()
             notices = []
@@ -224,20 +228,25 @@ def create_app(directory=None):
                 if day != edition_day and day not in days:
                     abort(404)
                 query = """
-                    SELECT a.*, e.discovery, i.article IS NOT NULL AS is_interest
+                    SELECT a.*, e.discovery, i.article IS NOT NULL AS is_interest,
+                           d.article IS NOT NULL AS is_dismissed
                     FROM edition_article e JOIN article a ON a.id=e.article
                     LEFT JOIN edition_interest i ON i.article=e.article
+                    LEFT JOIN edition_dismissal d ON d.article=e.article
                     WHERE e.day=? AND (NOT EXISTS (SELECT 1 FROM source_state s WHERE s.source=a.source AND blocked))
                     ORDER BY is_interest, e.position
                 """
                 rows = db.execute(query, (day,)).fetchall()
                 if current_edition:
-                    pending_counts.update(row["topic"] for row in rows if row["read_at"] is None)
+                    pending_counts.update(row["topic"] for row in rows
+                                          if row["read_at"] is None and not row["is_dismissed"])
                 if topic:
                     rows = [row for row in rows if row["topic"] == topic]
+                dismissed_count = sum(row["is_dismissed"] for row in rows)
+                rows = [row for row in rows if row["is_dismissed"] == show_dismissed]
                 if current_edition:
                     read_count = sum(row["read_at"] is not None for row in rows)
-                    if not include_read:
+                    if not (include_read or show_dismissed):
                         rows = [row for row in rows if row["read_at"] is None]
                     if config["foreign_official"] and config.get("security_alerts"):
                         blocked = {row[0] for row in db.execute("SELECT source FROM source_state WHERE blocked")}
@@ -259,14 +268,36 @@ def create_app(directory=None):
         scan_stale = last_scan and now - last_scan > max(6, config["scan_hours"] * 2) * 3600
         origin = {"origen": section, "tema": topic or None}
         if section == "edicion":
-            origin.update(dia=day, leidas="1" if current_edition and include_read else None)
+            origin.update(dia=day, leidas="1" if current_edition and include_read else None,
+                          descartadas="1" if show_dismissed else None)
         elif page > 1:
             origin["pagina"] = page
         return render_template("listing.html", section=section, rows=rows, day=day, days=days, topic=topic,
                                current_edition=current_edition, include_read=include_read,
-                               read_count=read_count, market_alerts=market_alerts, security_alerts=notices,
+                               read_count=read_count, show_dismissed=show_dismissed, dismissed_count=dismissed_count,
+                               market_alerts=market_alerts, security_alerts=notices,
                                pending_counts=pending_counts, scan_stale=scan_stale, origin=origin,
                                config=config, page=page, more=more)
+
+    @app.post("/edicion/<int:article_id>/descartar", defaults={"dismissed": True})
+    @app.post("/edicion/<int:article_id>/recuperar", defaults={"dismissed": False})
+    def edition_dismissal(article_id, dismissed):
+        with store.connect() as db:
+            if dismissed:
+                db.execute("""
+                    INSERT OR IGNORE INTO edition_dismissal (article)
+                    SELECT article FROM edition_article WHERE article=?
+                """, (article_id,))
+            else:
+                db.execute("DELETE FROM edition_dismissal WHERE article=?", (article_id,))
+            edition = db.execute("SELECT day FROM edition_article WHERE article=?", (article_id,)).fetchone()
+            if edition is None:
+                abort(404)
+        origin = reading_origin()
+        origin.update(origen="edicion", dia=edition["day"])
+        adjacent = request.form.get("siguiente", type=int)
+        flash("Publicación descartada." if dismissed else "Publicación recuperada.")
+        return redirect(return_to_listing(origin, f"publicacion-{adjacent}" if adjacent else None), 303)
 
     @app.get("/leer/<int:article_id>")
     def reader(article_id):

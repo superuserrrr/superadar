@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from http.client import IncompleteRead
 from pathlib import Path
 from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
 from zoneinfo import ZoneInfo
 
@@ -744,6 +745,50 @@ class DefensiveChecks(unittest.TestCase):
 
             client.post(f"/leer/{pending}/read", data={"csrf": csrf})
             self.assertIn("Estás al día", client.get("/").get_data(as_text=True))
+
+    def test_edition_dismisses_and_recovers_headlines(self):
+        with tempfile.TemporaryDirectory() as location, patch.dict(os.environ, {"RADAR_AUTH_ENABLED": "0"}):
+            app = create_app(location)
+            client = app.test_client()
+            store = app.extensions["radar_store"]
+            now = int(time.time())
+            day = date_of_edition(now)
+            title = "Un titular que quiero apartar"
+            with store.connect() as db:
+                entry = article(db, "https://example.com/skip", title, now, saved=True)
+                following = article(db, "https://example.com/next", "Otra publicación para leer", now, score=79.9)
+                save_edition(db, now, settings(db))
+            page = client.get(f"/?tema=apple&dia={day}").get_data(as_text=True)
+            self.assertIn(f"/edicion/{entry}/descartar", page)
+            with client.session_transaction() as browser:
+                csrf = browser["csrf"]
+
+            query = f"origen=edicion&tema=apple&dia={day}&leidas=1"
+            action = f"/edicion/{entry}/descartar?{query}"
+            self.assertEqual(client.post(action).status_code, 403)
+            for _ in range(2):
+                response = client.post(action, data={"csrf": csrf, "siguiente": following})
+                self.assertEqual(response.status_code, 303)
+            destination = urlsplit(response.location)
+            self.assertEqual(parse_qs(destination.query), {"tema": ["apple"], "dia": [day], "leidas": ["1"]})
+            self.assertEqual(destination.fragment, f"publicacion-{following}")
+            page = client.get(response.location).get_data(as_text=True)
+            self.assertNotIn(title, page)
+            self.assertIn("Ver descartadas", page)
+            self.assertIn(title, client.get("/biblioteca").get_data(as_text=True))
+            self.assertNotIn(title, client.get("/historial").get_data(as_text=True))
+            with store.connect() as db:
+                self.assertEqual([row[0] for row in db.execute("SELECT article FROM edition_dismissal")], [entry])
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM learning").fetchone()[0], 0)
+
+            dismissed = client.get(f"/?tema=apple&dia={day}&descartadas=1").get_data(as_text=True)
+            self.assertIn(title, dismissed)
+            self.assertIn(f"/edicion/{entry}/recuperar", dismissed)
+            restored = client.post(f"/edicion/{entry}/recuperar?{query}&descartadas=1", data={"csrf": csrf},
+                                   follow_redirects=True).get_data(as_text=True)
+            self.assertNotIn(title, restored)
+            self.assertIn("Volver a la edición", restored)
+            self.assertIn(title, client.get(f"/?tema=apple&dia={day}").get_data(as_text=True))
 
     def test_reader_and_reactions_return_to_the_filtered_library(self):
         with tempfile.TemporaryDirectory() as location, patch.dict(os.environ, {"RADAR_AUTH_ENABLED": "0"}):
