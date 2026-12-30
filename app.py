@@ -20,7 +20,7 @@ from werkzeug.exceptions import SecurityError
 from advisories import ADVISORY_MAX_AGE
 from engine import (DAY, PROFILE, REACTIONS, SOURCES, TOPICS, Store, date_of_edition,
                     edition_candidates, feedback, preferences, scheduler, settings, similar,
-                    learning_suggestions, learning_metrics)
+                    learning_suggestions, learning_metrics, learning_timeline)
 
 from reddit import communities as reddit_communities, latest as reddit_latest
 
@@ -381,10 +381,11 @@ def create_app(directory=None):
                                    key=lambda item: abs(item[2]), reverse=True)[:20]
             suggestions = learning_suggestions(config, learned)
             metrics = learning_metrics(db, int(time.time()))
+            evolution = learning_timeline(db, int(time.time()), learned)
             ignored = sorted(learned[3]["ignored"])
             usage = db.execute("PRAGMA page_count").fetchone()[0] * db.execute("PRAGMA page_size").fetchone()[0]
         return render_template("settings.html", config=config, state=state, learned=learned,
-                               learned_terms=learned_terms, suggestions=suggestions, metrics=metrics,
+                               learned_terms=learned_terms, suggestions=suggestions, metrics=metrics, evolution=evolution,
                                ignored=ignored, usage=usage, limits=INTEGER_OPTIONS)
 
     @app.get("/ajustes/descartadas")

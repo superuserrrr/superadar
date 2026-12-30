@@ -7,7 +7,7 @@ from pathlib import Path
 
 from app import create_app
 from engine import (DAY, SOURCES, Store, feedback, learning_features, learning_metrics,
-                    learning_suggestions, preferences, rank, select, settings)
+                    learning_suggestions, learning_timeline, preferences, rank, select, settings)
 
 
 class LearningTests(unittest.TestCase):
@@ -114,7 +114,14 @@ class LearningTests(unittest.TestCase):
             stats = learning_metrics(db, self.now)[0]
             self.assertEqual((stats["total"],stats["liked"],stats["discovery"]), (1,1,1))
         client = app.test_client()
-        self.assertIn(b"immich", client.get("/ajustes").data)
+        page = client.get("/ajustes")
+        self.assertIn(b"immich", page.data)
+        self.assertIn(b"learning-chart", page.data)
+        with store.connect() as db:
+            timeline = learning_timeline(db, self.now, preferences(db, self.now))
+            self.assertEqual(len(timeline["days"]), 7)
+            self.assertEqual(timeline["days"][-1]["positive"], 3)
+            self.assertEqual(timeline["days"][-1]["positive_pct"], 100)
         with client.session_transaction() as session:
             csrf = session["csrf"]
         self.assertEqual(client.post("/ajustes/aceptar-interes", data={"topic":"synology","feature":"immich"}).status_code, 403)

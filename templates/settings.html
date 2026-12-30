@@ -72,6 +72,22 @@
       {% endfor %}
     </details>
     {% endif %}
+    <h3>Evolución del aprendizaje · 7 días</h3>
+    <p class="muted"><strong>{{ evolution.features }}</strong> subtemas o señales específicas con peso activo. El gráfico cuenta eventos vigentes; las valoraciones retiradas dejan de contar.</p>
+    <div class="learning-chart" role="group" aria-label="Señales de aprendizaje durante los últimos siete días">
+      {% for point in evolution.days %}
+      <div class="learning-day">
+        <span class="mono">{{ point.day[8:] }}/{{ point.day[5:7] }}</span>
+        <svg class="learning-track" viewBox="0 0 100 8" preserveAspectRatio="none" role="img" aria-label="{{ point.day }}: {{ point.positive }} favorables, {{ point.negative }} negativas, {{ point.read }} lecturas">
+          <rect class="learning-positive" x="0" y="0" width="{{ point.positive_pct }}" height="8"/>
+          <rect class="learning-negative" x="{{ point.positive_pct }}" y="0" width="{{ point.negative_pct }}" height="8"/>
+          <rect class="learning-read" x="{{ point.positive_pct + point.negative_pct }}" y="0" width="{{ point.read_pct }}" height="8"/>
+        </svg><span class="mono">{{ point.positive + point.negative + point.read }}</span>
+      </div>
+      {% endfor %}
+    </div>
+    <p class="learning-legend muted"><span><i class="learning-positive"></i> Favorables</span><span><i class="learning-negative"></i> Negativas</span><span><i class="learning-read"></i> Lecturas</span></p>
+    <p class="muted">Más señales no garantizan más precisión: compara también la calidad de tu edición y el descubrimiento real.</p>
     <h3>Cómo va tu edición</h3>
     <p class="muted">Últimos 7 días frente a los 7 anteriores. Interacciones actuales sobre noticias publicadas; no son una medida causal de la mejora.</p>
     {% for stats in metrics %}

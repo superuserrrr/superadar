@@ -352,6 +352,28 @@ def learning_metrics(db, now):
     return result
 
 
+def learning_timeline(db, now, learned):
+    """Daily retained learning signals in Madrid, not an invented model score."""
+    today = datetime.fromtimestamp(now, ZoneInfo(PROFILE["timezone"])).date()
+    days = [(today - timedelta(days=offset)).isoformat() for offset in range(6, -1, -1)]
+    series = {day: {"day": day, "read": 0, "positive": 0, "negative": 0} for day in days}
+    zone = ZoneInfo(PROFILE["timezone"])
+    for row in db.execute("SELECT action, time FROM learning WHERE time >= ?", (now - 8 * DAY,)):
+        day = datetime.fromtimestamp(row["time"], zone).date().isoformat()
+        if day not in series:
+            continue
+        category = {"read": "read", "more": "positive", "saved": "positive",
+                    "less": "negative", "quality": "negative"}.get(row["action"])
+        if category:
+            series[day][category] += 1
+    rows = list(series.values())
+    maximum = max(1, max(row["read"] + row["positive"] + row["negative"] for row in rows))
+    for row in rows:
+        for key in ("read", "positive", "negative"):
+            row[key + "_pct"] = round(100 * row[key] / maximum, 2)
+    return {"days": rows, "max": maximum, "features": sum(abs(weight) >= 1 for weight in learned[1].values())}
+
+
 def nuclear_milestone(tokens):
     return any(contains(tokens, term) for term in (
         "smr", "uranio", "uranium", "nuke", "nukl", "licencia", "otorga autorización",
