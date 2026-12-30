@@ -49,6 +49,14 @@ BeInCrypto en Español entra en Bitcoin con el mismo filtro que Bitfinanzas, Cri
 - Las suscripciones de la cuenta de YouTube requieren autorización de Google. El catálogo añade canales temáticos de iPhone, Mac y MacBook y prioriza cobertura de lanzamientos, análisis, rendimiento y soporte.
 - iPadizate se consulta a través de la sección de tecnología de El Nacional, con un filtro específico para Apple. El antiguo dominio de Macworld España redirige a la edición internacional, que se traduce en el NAS.
 
+### Aprendizaje adaptativo (0.1.8)
+
+- El aprendizaje se agrupa por temática y subtema; reconoce equivalencias conocidas en castellano e inglés (p. ej., Docker y Container Manager). La lectura es una señal ligera (+0,25), guardar aporta +4, «Más como esta» +8 y «Menos» −8. La mala calidad penaliza la fiabilidad de la fuente, no el interés temático.
+- La fuerza de cada señal se reduce a la mitad cada 60 días y queda fuera tras 180 días. La influencia temática y específica se acota de manera gradual. El subtema desconocido puede ocupar el cupo de descubrimiento aunque el medio sea conocido; no se rebaja el umbral editorial para llenar el cupo.
+- En **Ajustes → Mi algoritmo** puedes ver el peso de los subtemas, ignorarlos y recuperarlos sin borrar tu historial. Las sugerencias requieren señales explícitas de al menos tres artículos distintos de los últimos 60 días, y solo pasan a las palabras clave cuando las aceptas. No se crean nuevas temáticas automáticamente ni se omiten filtros o bloqueos.
+- El panel muestra los últimos siete días de edición y los siete anteriores: cantidad de noticias, porcentaje leído, guardado, marcado «Más», rechazado y seleccionado como descubrimiento. Son indicadores descriptivos sobre las noticias publicadas, no una prueba causal de mejora.
+- No hay servicios nuevos ni cambios en el volumen. Las tablas e índices adicionales son compatibles con SQLite y se crean al arrancar. Se recalculan preferencias a partir de los eventos anteriores; los artículos ya publicados mantienen su edición. Antes de actualizar, realiza una copia consistente de la base (copia SQLite o copia del volumen con el servicio detenido) y conserva la imagen anterior para revertir. No elimines el volumen.
+
 ### Consultar Reddit
 
 Abre **Ajustes → Fuentes → Ver comunidades de Reddit**. La vista consulta comunidades públicas en directo y muestra enlaces. Las publicaciones de Reddit se mantienen fuera del almacenamiento local, la edición diaria y la biblioteca.

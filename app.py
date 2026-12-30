@@ -19,7 +19,8 @@ from werkzeug.exceptions import SecurityError
 
 from advisories import ADVISORY_MAX_AGE
 from engine import (DAY, PROFILE, REACTIONS, SOURCES, TOPICS, Store, date_of_edition,
-                    edition_candidates, feedback, preferences, scheduler, settings, similar)
+                    edition_candidates, feedback, preferences, scheduler, settings, similar,
+                    learning_suggestions, learning_metrics)
 
 from reddit import communities as reddit_communities, latest as reddit_latest
 
@@ -376,11 +377,15 @@ def create_app(directory=None):
             config = settings(db)
             state = {row["source"]: row for row in db.execute("SELECT * FROM source_state")}
             learned = preferences(db, int(time.time()), config["learning"])
-            learned_terms = sorted(((word, value) for word, value in learned[1].items() if abs(value) >= 1),
-                                   key=lambda pair: abs(pair[1]), reverse=True)[:12]
+            learned_terms = sorted(((topic, word, value) for (topic, word), value in learned[1].items() if abs(value) >= 1),
+                                   key=lambda item: abs(item[2]), reverse=True)[:20]
+            suggestions = learning_suggestions(config, learned)
+            metrics = learning_metrics(db, int(time.time()))
+            ignored = sorted(learned[3]["ignored"])
             usage = db.execute("PRAGMA page_count").fetchone()[0] * db.execute("PRAGMA page_size").fetchone()[0]
         return render_template("settings.html", config=config, state=state, learned=learned,
-                               learned_terms=learned_terms, usage=usage, limits=INTEGER_OPTIONS)
+                               learned_terms=learned_terms, suggestions=suggestions, metrics=metrics,
+                               ignored=ignored, usage=usage, limits=INTEGER_OPTIONS)
 
     @app.get("/ajustes/descartadas")
     def discarded():
@@ -425,8 +430,29 @@ def create_app(directory=None):
                 """, (source,))
             elif operation == "escanear":
                 wakeup.set()
+            elif operation in {"aceptar-interes", "ignorar-interes", "recuperar-interes"}:
+                topic, feature = request.form.get("topic"), request.form.get("feature", "")
+                if topic not in TOPICS or not feature or len(feature) > 80:
+                    abort(400)
+                config = settings(db)
+                learned = preferences(db, int(time.time()), config["learning"])
+                key = (topic, feature)
+                if operation == "aceptar-interes":
+                    if key not in {(t, f) for t, f, _, _ in learning_suggestions(config, learned)}:
+                        abort(400)
+                    info = config["topics"][topic]
+                    keywords = [*info["keywords"], feature]
+                    db.execute("INSERT OR REPLACE INTO topic_settings VALUES (?, ?, ?, ?)",
+                               (topic, info["priority"], json.dumps(keywords), "\n".join(info["excluded"])))
+                elif operation == "ignorar-interes":
+                    if key not in learned[1]:
+                        abort(400)
+                    db.execute("INSERT OR IGNORE INTO learning_ignored VALUES (?, ?)", key)
+                else:
+                    db.execute("DELETE FROM learning_ignored WHERE topic=? AND feature=?", key)
             elif operation == "restablecer":
                 db.execute("DELETE FROM learning")
+                db.execute("DELETE FROM learning_ignored")
             else:
                 abort(404)
         flash("Escaneo solicitado." if operation == "escanear" else "Cambios guardados.")

@@ -63,13 +63,13 @@ class EditorialTests(unittest.TestCase):
             for action in ("read", "more", "more", "saved"):
                 feedback(db, entry, action, self.now, True)
             weights = preferences(db, self.now)
-            self.assertEqual((weights[0]["apple"], weights[1]["macos"], weights[2]["apple-news"]), (13, 13, 13))
+            self.assertEqual((weights[0]["apple"], weights[1]["apple", "macos"], weights[2]["apple-news"]), (12.25, 12.25, 0))
             self.assertGreater(rank(candidate, source, settings(db), weights, self.now)["score"], initial["score"])
             feedback(db, entry, "quality", self.now, True)
             weights = preferences(db, self.now)
-            self.assertEqual((weights[0]["apple"], weights[2]["apple-news"]), (5, -7))
+            self.assertEqual((weights[0]["apple"], weights[2]["apple-news"]), (4.25, -12))
             feedback(db, entry, "unsave", self.now, True)
-            self.assertEqual(preferences(db, self.now)[0]["apple"], 1)
+            self.assertEqual(preferences(db, self.now)[0]["apple"], 0.25)
 
     def test_not_interested_changes_the_topic_without_penalizing_the_source(self):
         with self.store.connect() as db:
@@ -77,7 +77,7 @@ class EditorialTests(unittest.TestCase):
             entry = db.execute("SELECT * FROM article WHERE id=?", (article_id,)).fetchone()
             feedback(db, entry, "less", self.now - 60 * 86400, True)
             by_topic, by_keyword, by_source, _ = preferences(db, self.now)
-            self.assertEqual((by_topic["apple"], by_keyword["macos"], by_source["apple-news"]), (-4, -4, 0))
+            self.assertEqual((by_topic["apple"], by_keyword["apple", "macos"], by_source["apple-news"]), (-4, -4, 0))
 
     def test_not_interested_keeps_negative_feedback_specific(self):
         with self.store.connect() as db:
@@ -87,9 +87,9 @@ class EditorialTests(unittest.TestCase):
             feedback(db, row, "less", self.now, True)
             by_topic, by_keyword, by_source, _ = preferences(db, self.now)
             self.assertEqual((by_topic["apple"], by_source["apple-news"]), (-8, 0))
-            self.assertEqual(by_keyword, {"fundas": -8})
+            self.assertEqual(by_keyword[("apple", "fundas")], -8)
             feedback(db, row, "more", self.now, True)
-            self.assertEqual(preferences(db, self.now)[1]["iphone"], 8)
+            self.assertEqual(preferences(db, self.now)[1]["apple", "fundas"], 8)
 
     def test_editorial_evidence_prioritizes_a_real_decision(self):
         source = SOURCES["eleconomista"]

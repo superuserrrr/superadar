@@ -36,10 +36,54 @@
       </form>
     </details>
     {% endfor %}
+    <h3>Intereses aprendidos</h3>
+    <p class="muted">La lectura es una señal ligera; guardar y pedir más tienen mayor peso. La baja calidad afecta solo a la fiabilidad del medio. Las señales pierden la mitad de su peso cada 60 días.</p>
     {% if learned_terms %}
-    <h3>Palabras aprendidas</h3>
-    <p class="mono">{{ learned_terms|map(attribute=0)|join(' · ') }}</p>
+    <ul class="source-list">
+      {% for topic, feature, weight in learned_terms %}
+      <li><div><strong>{{ feature }}</strong> · <span class="muted">{{ config.topics[topic].name }}</span>
+        <div class="mono">{{ '%+.1f'|format(weight) }}</div></div>
+        <form method="post" action="{{ url_for('update_options', operation='ignorar-interes') }}">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="topic" value="{{ topic }}"><input type="hidden" name="feature" value="{{ feature }}">
+          <button>Ignorar señal</button>
+        </form></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted">Sin señales suficientes todavía.</p>{% endif %}
+    {% if suggestions %}
+    <h3>Nuevos intereses sugeridos</h3>
+    <p class="muted">Solo se añaden al perfil editorial si los aceptas.</p>
+    <ul class="source-list">
+    {% for topic, feature, count, weight in suggestions %}
+      <li><div><strong>{{ feature }}</strong><div class="muted">{{ config.topics[topic].name }} · {{ count }} noticias valoradas</div></div>
+        <form method="post" action="{{ url_for('update_options', operation='aceptar-interes') }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="topic" value="{{ topic }}"><input type="hidden" name="feature" value="{{ feature }}"><button>Añadir</button></form>
+      </li>
+    {% endfor %}
+    </ul>
     {% endif %}
+    {% if ignored %}
+    <details><summary>Señales ignoradas</summary>
+      {% for topic, feature in ignored %}
+      <form method="post" action="{{ url_for('update_options', operation='recuperar-interes') }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="topic" value="{{ topic }}"><input type="hidden" name="feature" value="{{ feature }}">
+        <p>{{ feature }} · {{ config.topics[topic].name }} <button>Recuperar</button></p>
+      </form>
+      {% endfor %}
+    </details>
+    {% endif %}
+    <h3>Cómo va tu edición</h3>
+    <p class="muted">Últimos 7 días frente a los 7 anteriores. Interacciones actuales sobre noticias publicadas; no son una medida causal de la mejora.</p>
+    {% for stats in metrics %}
+    <details {% if loop.first %}open{% endif %}>
+      <summary>{{ 'Últimos 7 días' if loop.first else '7 días anteriores' }} · {{ stats.total }} noticias</summary>
+      {% if stats.total %}
+      {% for key, label in [('read','Leídas'), ('saved','Guardadas'), ('liked','Más como esta'), ('rejected','Rechazadas'), ('discovery','Descubrimiento real')] %}
+      <p>{{ label }} <span class="mono">{{ stats[key] }}/{{ stats.total }} · {{ (100 * stats[key] / stats.total)|round|int }}%</span></p>
+      {% endfor %}
+      {% else %}<p class="muted">Aún no hay datos para comparar.</p>{% endif %}
+    </details>
+    {% endfor %}
     <details class="reset">
       <summary>Restablecer aprendizaje</summary>
       <form method="post" action="{{ url_for('update_options', operation='restablecer') }}">
@@ -67,7 +111,7 @@
   <li>
     <div><strong>{{ source.name }}</strong><div class="muted">{{ 'Castellano' if source.language == 'es' else 'Inglés · Traducción local' }}{% if source.language == 'en' and source.official %} · Oficial{% endif %} ·
     {% if info and info.blocked %}Bloqueada{% elif source.language == 'en' and not config.foreign_official %}Traducción desactivada{% elif info and info.error %}{{ info.error }}{% elif info and info.checked %}{{ info['items'] }} entradas{% else %}Pendiente de escaneo{% endif %}
-    {% if learned[2][key] %} · Afinidad {{ '%+.1f'|format(learned[2][key]) }}{% endif %}</div></div>
+    {% if learned[2][key] %} · Calidad aprendida {{ '%+.1f'|format(learned[2][key]) }}{% endif %}</div></div>
     <form method="post" action="{{ url_for('update_options', operation='fuente') }}">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="source" value="{{ key }}">
       <button>{{ 'Reactivar' if info and info.blocked else 'Bloquear' }}</button>

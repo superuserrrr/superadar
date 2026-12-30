@@ -12,7 +12,7 @@ from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from functools import lru_cache
-from math import sqrt
+from math import tanh
 from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -29,12 +29,43 @@ DAY = 86400
 TRANSLATED_BODY_LIMIT = 3500
 SPANISH_MARGIN = 8
 SCAN_RETRY_SECONDS = 15 * 60
-REACTIONS = {"more": 8, "less": -8, "quality": -12, "saved": 4, "read": 1}
+REACTIONS = {"more": 8, "less": -8, "quality": -12, "saved": 4, "read": 0.25}
 STOPWORDS = set(("para sobre como esta este estas estos desde entre puede nuevo nueva nuevos nuevas "
                  "todo todos ahora tras cada sido the with that this from what which their your "
                  "have more will first has and are not por del con los las una sus más han puede "
                  "pueden datos informa importante a al de el en la un y o by for in is of on to").split())
 GENERIC_NEGATIVE_TERMS = frozenset("apple iphone bitcoin synology lanza anuncia presenta llega publica".split())
+# Canonical subtopics, intentionally conservative; source quality stays separate.
+CONCEPTS = {
+    "synology": {
+        "synology photos": ("photos", "photo management", "gestion de fotos"),
+        "synology drive": ("synology drive", "synology office"),
+        "synology calendar": ("synology calendar", "calendario synology"),
+        "container manager": ("container manager", "docker", "contenedores"),
+        "dsm": ("dsm", "diskstation manager"),
+        "seguridad": ("security update", "actualizacion de seguridad", "vulnerability", "vulnerabilidad"),
+        "copias de seguridad": ("backup", "backups", "copia de seguridad", "hyper backup"),
+    },
+    "apple": {"atajos": ("shortcuts", "shortcut", "atajo", "atajos"),
+              "macos": ("macos", "mac os", "os x"), "ios": ("ios",),
+              "privacidad": ("privacy", "privacidad"), "automatizacion": ("automation", "automatizacion")},
+    "ai": {"modelos locales": ("local model", "local models", "modelo local", "modelos locales", "ollama", "lm studio"),
+           "agentes": ("agent", "agents", "agente", "agentes"), "codigo abierto": ("open source", "codigo abierto"),
+           "automatizacion": ("automation", "automatizacion")},
+    "bitcoin": {"autocustodia": ("self custody", "self-custody", "autocustodia"),
+                "mineria": ("mining", "mineria"), "lightning": ("lightning network", "lightning"),
+                "bitcoin core": ("bitcoin core",)},
+    "tax": {"alquiler": ("arrendamiento", "arrendamientos", "alquiler", "alquileres"),
+            "irpf": ("irpf", "renta de las personas fisicas")},
+    "insurance": {"seguro de salud": ("seguro de salud", "seguros de salud", "adeslas"),
+                  "responsabilidad civil": ("responsabilidad civil", "liability insurance")},
+    "nuclear": {"smr": ("small modular reactor", "reactor modular", "smr", "smrs"), "uranio": ("uranium", "uranio")},
+    "quantum": {"criptografia poscuantica": ("post quantum", "post-quantum", "criptografia poscuantica"),
+                "correccion de errores": ("error correction", "correccion de errores")},
+}
+LEARNING_GENERIC = GENERIC_NEGATIVE_TERMS | frozenset(
+    "synology nas diskstation apple iphone ipad macbook mac bitcoin btc inteligencia artificial ai ia seguros seguro nuclear quantum cuántica cuantica datos lanzamiento actualizacion update release new nueva nuevas presenta version versiones version announced announces now users mejores mejor".split()
+)
 TOPIC_IMPACT = {
     "apple": ("automatización", "privacidad", "nueva versión", "atajos", "shortcuts",
               "ajustes", "permisos", "app permission", "app permissions"),
@@ -168,6 +199,10 @@ class Store:
                     source TEXT NOT NULL, keywords TEXT NOT NULL, time INTEGER NOT NULL,
                     PRIMARY KEY(article, action)
                 );
+                CREATE TABLE IF NOT EXISTS learning_ignored (
+                    topic TEXT NOT NULL, feature TEXT NOT NULL, PRIMARY KEY(topic, feature)
+                );
+                CREATE INDEX IF NOT EXISTS learning_time ON learning(time);
                 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS topic_settings (
                     topic TEXT PRIMARY KEY, priority INTEGER NOT NULL, keywords TEXT NOT NULL,
@@ -205,23 +240,116 @@ def source_enabled(source, config):
     )
 
 
+def learning_features(topic, title, fallback=()):
+    return list(_learning_features(topic, title, tuple(fallback)))
+
+
+@lru_cache(maxsize=4096)
+def _learning_features(topic, title, fallback):
+    """Canonical features scoped to a topic; preserve relevant short product names."""
+    tokens = normalized_phrase(title)
+    concepts = []
+    consumed = set()
+    for concept, aliases in CONCEPTS.get(topic, {}).items():
+        matching = [alias for alias in (concept, *aliases) if contains(tokens, alias)]
+        if matching:
+            concepts.append(concept)
+            consumed.update(word for alias in matching for word in words(alias))
+    # Configured phrases and their known variants are useful even outside the curated list.
+    for keyword in sorted(TOPICS[topic]["keywords"], key=lambda key: -len(words(key))):
+        aliases = TOPICS[topic].get("aliases", {}).get(keyword.casefold(), ())
+        matching = [alias for alias in (keyword, *aliases) if contains(tokens, alias)]
+        key = " ".join(words(keyword))
+        if (matching and key not in LEARNING_GENERIC and key
+                and not set(words(key)).issubset(consumed)
+                and not any(set(words(key)) <= set(words(c)) for c in concepts)):
+            concepts.append(key)
+            consumed.update(word for alias in matching for word in words(alias))
+    generic = [word for word in dict.fromkeys(words(title))
+               if len(word) >= 4 and word not in STOPWORDS and word not in LEARNING_GENERIC
+               and word not in consumed and not word.isdecimal()]
+    if not title:
+        # Legacy events may outlive their article. Their stored features are still usable.
+        generic = [feature for word in fallback if word
+                   for feature in learning_features(topic, word)]
+    return tuple(dict.fromkeys(concepts + generic))[:8]
+
+
 def preferences(db, now, enabled=True):
     by_topic, by_keyword, by_source = Counter(), Counter(), Counter()
-    familiar = set()
+    state = {"familiar": set(), "seen_sources": set(), "ignored": set(), "support": {}}
     if not enabled:
-        return by_topic, by_keyword, by_source, familiar
-    for signal in db.execute("SELECT * FROM learning WHERE time >= ?", (now - 180 * DAY,)):
+        return by_topic, by_keyword, by_source, state
+    state["ignored"] = {(row["topic"], row["feature"]) for row in db.execute("SELECT * FROM learning_ignored")}
+    # No destructive migration: reinterpret old events using the original title where available.
+    signals = db.execute("""
+        SELECT l.*, a.title_original, a.title FROM learning l
+        LEFT JOIN article a ON a.id=l.article WHERE l.time >= ?
+    """, (now - 180 * DAY,))
+    for signal in signals:
+        action = signal["action"]
         age = max(0, now - signal["time"])
-        weight = REACTIONS[signal["action"]] * 0.5 ** (age / (60 * DAY))
-        if signal["action"] != "less":
+        weight = REACTIONS[action] * 0.5 ** (age / (60 * DAY))
+        if action == "quality":
             by_source[signal["source"]] += weight
-        if signal["action"] != "quality":
-            by_topic[signal["topic"]] += weight
-            by_keyword.update({word: weight for word in json.loads(signal["keywords"])
-                               if signal["action"] != "less" or word not in GENERIC_NEGATIVE_TERMS})
-        if weight > 0:
-            familiar.add(signal["source"])
-    return by_topic, by_keyword, by_source, familiar
+            continue
+        topic = signal["topic"]
+        if topic not in TOPICS:
+            continue
+        by_topic[topic] += weight
+        if action in ("more", "saved"):
+            state["seen_sources"].add(signal["source"])
+        features = learning_features(topic, signal["title_original"] or signal["title"] or "",
+                                     json.loads(signal["keywords"]))
+        for feature in features:
+            key = (topic, feature)
+            if key in state["ignored"]:
+                continue
+            by_keyword[key] += weight
+            if action in ("more", "saved", "less"):
+                state["familiar"].add(key)
+            if action in ("more", "saved") and age <= 60 * DAY:
+                state["support"].setdefault(key, set()).add(signal["article"])
+    return by_topic, by_keyword, by_source, state
+
+
+def learning_suggestions(config, learned):
+    """Offer terms with repeated independent explicit evidence, never auto-edit topics."""
+    _, weights, _, state = learned
+    suggestions = []
+    for (topic, feature), articles in state["support"].items():
+        if len(articles) < 3 or weights[topic, feature] < 8:
+            continue
+        info = config["topics"][topic]
+        configured = {" ".join(words(keyword)) for keyword in info["keywords"]}
+        configured.update(" ".join(words(alias)) for aliases in info.get("aliases", {}).values() for alias in aliases)
+        if feature in configured or feature in state["ignored"] or len(info["keywords"]) >= 40:
+            continue
+        if not feature or len(feature) > 80 or any(contains(normalized_phrase(feature), word) for word in info["excluded"]):
+            continue
+        suggestions.append((topic, feature, len(articles), weights[topic, feature]))
+    return sorted(suggestions, key=lambda item: (-item[2], -item[3], item[0], item[1]))[:8]
+
+
+def learning_metrics(db, now):
+    """Comparable 7-day edition cohorts; interactions reflect current article state."""
+    end = datetime.fromisoformat(date_of_edition(now)).date()
+    result = []
+    for weeks in (0, 1):
+        last = end - timedelta(days=7 * weeks)
+        first = last - timedelta(days=6)
+        row = db.execute("""
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(a.read_at IS NOT NULL), 0) AS read,
+                   COALESCE(SUM(a.saved), 0) AS saved,
+                   COALESCE(SUM(a.reaction='more'), 0) AS liked,
+                   COALESCE(SUM(a.reaction='less' OR a.reaction='quality'), 0) AS rejected,
+                   COALESCE(SUM(e.discovery), 0) AS discovery
+            FROM edition_article e JOIN article a ON a.id=e.article
+            WHERE e.day BETWEEN ? AND ?
+        """, (first.isoformat(), last.isoformat())).fetchone()
+        result.append(dict(row))
+    return result
 
 
 def nuclear_milestone(tokens):
@@ -371,7 +499,12 @@ def rank(article, source, config, learned, now):
             continue
         if any(contains(text, word) for word in topic["excluded"]):
             continue
-        match, headline, hits = topic_matches(topic["keywords"], title, summary, topic.get("aliases", {}))
+        aliases = dict(topic.get("aliases", {}))
+        for keyword in topic["keywords"]:
+            canonical = " ".join(words(keyword))
+            if canonical in CONCEPTS.get(key, {}):
+                aliases[keyword.casefold()] = [*aliases.get(keyword.casefold(), ()), *CONCEPTS[key][canonical]]
+        match, headline, hits = topic_matches(topic["keywords"], title, summary, aliases)
         if focused_bitcoin and key == "bitcoin" and not hits and contains(title, "btc"):
             match, headline, hits = 16, True, ["BTC"]
         if iaea_reason and key == "nuclear":
@@ -386,12 +519,19 @@ def rank(article, source, config, learned, now):
                                    "price prediction", "price forecast", "precio hoy", "price today")):
         return None
 
-    topic_weights, keyword_weights, source_weights, familiar = learned
-    keywords = terms(article["title"])
-    keyword_signals = [keyword_weights[word] for word in keywords if keyword_weights[word]]
-    keyword_affinity = sum(keyword_signals) / sqrt(max(1, len(keyword_signals)))
-    adjustment = max(-20, min(20, topic_weights[topic] * 0.5
-                              + keyword_affinity * 0.6))
+    topic_weights, keyword_weights, source_weights, state = learned
+    keywords = learning_features(topic, article["title"])
+    keys = [(topic, word) for word in keywords if (topic, word) not in state["ignored"]]
+    signals = [keyword_weights[key] for key in keys]
+    # Smooth bounded impact; a specific dislike cannot drown out the entire topic.
+    positive = max([0, *signals])
+    negative = min([0, *signals])
+    adjustment = 3 * tanh(topic_weights[topic] / 24) + 17 * tanh((positive + negative) / 18)
+    known = [key for key in keys if key in state["familiar"]]
+    new_features = [key for key in keys if key not in state["familiar"]]
+    structured_novelty = any(feature in CONCEPTS.get(topic, {}) for _, feature in new_features)
+    discover = negative >= -3 and (structured_novelty or (not known and len(new_features) >= 2)
+                or (source["discover"] and source["id"] not in state["seen_sources"] and not known))
     official = source["official"]
     if topic == "apple" and not official:
         rumor = rumor or any(contains(title, phrase) for phrase in APPLE_SPECULATION)
@@ -436,12 +576,17 @@ def rank(article, source, config, learned, now):
     if actionable:
         reason += " · Aplicación práctica"
     if adjustment > 2:
-        reason += " · Afinidad aprendida"
+        strongest = max(keys, key=lambda key: keyword_weights[key], default=None)
+        reason += " · Afinidad aprendida" + (": " + strongest[1] if strongest and keyword_weights[strongest] > 0 else "")
+    elif adjustment < -2:
+        reason += " · Menor afinidad aprendida"
+    if discover:
+        reason += " · Descubrimiento" + (": " + new_features[0][1] if new_features else "")
     if watching:
         reason += " · En seguimiento"
     return dict(article, source=source["id"], topic=topic, score=round(clamp(score), 1),
                 reason=reason, keywords=json.dumps(keywords),
-                discover=source["id"] not in familiar and source["discover"],
+                discover=discover,
                 kind="Rumor" if rumor else "Opinión" if opinion else "Publicación")
 
 
@@ -852,7 +997,8 @@ def feedback(db, article, action, now, learning_on):
                    (article["id"], action))
     if learning_on:
         db.execute("INSERT OR IGNORE INTO learning VALUES (?, ?, ?, ?, ?, ?)",
-                   (article["id"], action, article["topic"], article["source"], article["keywords"], now))
+                   (article["id"], action, article["topic"], article["source"],
+                    json.dumps(learning_features(article["topic"], article["title_original"] or article["title"])), now))
 
 
 def scheduler(store, wakeup, stop, scans_enabled=True):
