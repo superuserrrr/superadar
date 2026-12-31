@@ -488,9 +488,10 @@ def macroeconomic_event(article, title, summary, feed):
         "prevé", "prevén", "previsión", "podría", "podrían", "espera", "esperan", "pronostica",
     )):
         return None
-    if contains(title, "presupuestos generales del estado") and any(contains(title, action) for action in (
-        "congreso aprueba", "gobierno prorroga", "entran en vigor", "publicados en el boe",
-    )):
+    budget = "presupuestos generales del estado"
+    if (contains(title, "congreso aprueba los " + budget)
+            or contains(title, "gobierno prorroga los " + budget)
+            or re.search(rf"\b{budget}(?: (?:de )?20\d{{2}})? (?:entran en vigor|publicados en el boe)\b", title)):
         return "Decisión sobre los Presupuestos Generales del Estado"
     if not any(contains(summary, name) for name in ("ine", "instituto nacional de estadística")):
         return None
@@ -510,6 +511,7 @@ def macroeconomic_event(article, title, summary, feed):
     if not national or not contains(title + summary, "trimestre"):
         return None
     if (rate and re.match(r" (?:el pib|la economia espanola|espana) ", title)
+            and any(contains(title + summary, measure) for measure in ("pib", "producto interior bruto", "contabilidad nacional trimestral"))
             and any(contains(title, verb) for verb in ("crece", "creció", "se estanca", "cae", "retrocede", "avanza"))):
         return "Publicación del PIB trimestral de España"
     if (re.match(r" (?:el paro|el empleo|la ocupacion|la tasa de paro|espana) ", title)

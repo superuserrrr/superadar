@@ -79,12 +79,14 @@ class EditorialTests(unittest.TestCase):
             (ipc, summary.replace("avanzados", "definitivos"), path, False),
             ("El IPC sube una décima en noviembre al 2,9%", summary, path, False),
             ("Saiz destaca la moderación del IPC al 3,5% en diciembre", summary, path, False),
-            ("La economía española crece un 0,7% en el tercer trimestre", "Según el INE.", path, True),
-            ("La economía española podría crecer un 0,7% en el tercer trimestre", "Según el INE.", path, False),
+            ("La economía española crece un 0,7% en el tercer trimestre", "El PIB creció, según el INE.", path, True),
+            ("La economía española podría crecer un 0,7% en el tercer trimestre", "Previsión del PIB según el INE.", path, False),
+            ("España crece un 0,7% en población en el tercer trimestre", "El padrón en España, según el INE.", path, False),
             ("El paro cae al 10,2% en el tercer trimestre", "Encuesta de Población Activa del INE en España.", path, True),
             ("La tasa de paro de Chile cae al 9,7% en el trimestre", "Encuesta de Población Activa de Chile.", path, False),
             ("El Congreso aprueba los Presupuestos Generales del Estado", "", path, True),
             ("El Gobierno plantea aprobar los Presupuestos Generales del Estado", "", path, False),
+            ("El Congreso aprueba una moción que reclama los Presupuestos Generales del Estado", "", path, False),
             ("Las ventas del comercio minorista bajan un 0,9% en noviembre", "Según el INE.", path, False),
         )
         with self.store.connect() as db:
@@ -110,7 +112,8 @@ class EditorialTests(unittest.TestCase):
             entry(bde["url"], "boletin.html", "Boletín Estadístico. Noviembre 2026"),
         ]
         gdp = entry("https://www.europapress.es/economia/macroeconomia-00338/", "pib.html",
-                    "La economía española crece un 0,7% en el tercer trimestre", "Según el Instituto Nacional de Estadística (INE).")
+                    "La economía española crece un 0,7% en el tercer trimestre",
+                    "Datos de Contabilidad Nacional Trimestral del Instituto Nacional de Estadística (INE).")
         with patch("engine.scan_market", return_value=None):
             with patch("engine.fetch_all", return_value=[(ep, [gdp], None), (bde, publications, None)]):
                 ingest(self.store, self.now)
