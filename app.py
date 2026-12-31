@@ -20,7 +20,7 @@ from werkzeug.exceptions import SecurityError
 from advisories import ADVISORY_MAX_AGE
 from engine import (DAY, PROFILE, REACTIONS, SOURCES, TOPICS, Store, date_of_edition,
                     edition_candidates, feedback, preferences, scheduler, settings, similar,
-                    learning_suggestions, learning_metrics, learning_timeline)
+                    learning_suggestions, learning_metrics, learning_timeline, trial_interests)
 
 from reddit import communities as reddit_communities, latest as reddit_latest
 
@@ -33,6 +33,7 @@ INTEGER_OPTIONS = {
 }
 BOOLEAN_OPTIONS = ("learning", "cleanup", "foreign_official")
 SECTIONS = {"edicion", "biblioteca", "historial"}
+SETTINGS_SECTIONS = {"aprendizaje", "edicion", "temas", "fuentes"}
 
 
 def reading_origin():
@@ -373,20 +374,32 @@ def create_app(directory=None):
 
     @app.get("/ajustes")
     def options():
+        section = request.args.get("seccion", "aprendizaje")
+        if section not in SETTINGS_SECTIONS:
+            section = "aprendizaje"
+        now = int(time.time())
         with store.connect() as db:
             config = settings(db)
-            state = {row["source"]: row for row in db.execute("SELECT * FROM source_state")}
-            learned = preferences(db, int(time.time()), config["learning"])
-            learned_terms = sorted(((topic, word, value) for (topic, word), value in learned[1].items() if abs(value) >= 1),
-                                   key=lambda item: abs(item[2]), reverse=True)[:20]
-            suggestions = learning_suggestions(config, learned)
-            metrics = learning_metrics(db, int(time.time()))
-            evolution = learning_timeline(db, int(time.time()), learned)
-            ignored = sorted(learned[3]["ignored"])
-            usage = db.execute("PRAGMA page_count").fetchone()[0] * db.execute("PRAGMA page_size").fetchone()[0]
-        return render_template("settings.html", config=config, state=state, learned=learned,
-                               learned_terms=learned_terms, suggestions=suggestions, metrics=metrics, evolution=evolution,
-                               ignored=ignored, usage=usage, limits=INTEGER_OPTIONS)
+            context = {"config": config, "settings_section": section}
+            if section in {"aprendizaje", "temas", "fuentes"}:
+                learned = preferences(db, now, config["learning"])
+                context["learned"] = learned
+            if section == "aprendizaje":
+                terms = ((topic, word, value) for (topic, word), value in learned[1].items() if abs(value) >= 1)
+                ignored = learned[3]["ignored"]
+                if not config["learning"]:
+                    ignored = [tuple(row) for row in db.execute("SELECT topic, feature FROM learning_ignored")]
+                suggestions = learning_suggestions(config, learned)
+                context.update(learned_terms=sorted(terms, key=lambda item: abs(item[2]), reverse=True)[:20],
+                               suggestions=suggestions, trial_terms=trial_interests(suggestions),
+                               metrics=learning_metrics(db, now),
+                               evolution=learning_timeline(db, now, learned), ignored=sorted(ignored))
+            elif section == "edicion":
+                usage = db.execute("PRAGMA page_count").fetchone()[0] * db.execute("PRAGMA page_size").fetchone()[0]
+                context.update(usage=usage, limits=INTEGER_OPTIONS)
+            elif section == "fuentes":
+                context["state"] = {row["source"]: row for row in db.execute("SELECT * FROM source_state")}
+        return render_template("settings.html", **context)
 
     @app.get("/ajustes/descartadas")
     def discarded():
@@ -435,6 +448,8 @@ def create_app(directory=None):
                 topic, feature = request.form.get("topic"), request.form.get("feature", "")
                 if topic not in TOPICS or not feature or len(feature) > 80:
                     abort(400)
+                if operation == "aceptar-interes":
+                    db.execute("BEGIN IMMEDIATE")
                 config = settings(db)
                 learned = preferences(db, int(time.time()), config["learning"])
                 key = (topic, feature)
@@ -457,7 +472,10 @@ def create_app(directory=None):
             else:
                 abort(404)
         flash("Escaneo solicitado." if operation == "escanear" else "Cambios guardados.")
-        return redirect(url_for("options"), 303)
+        section = {"guardar": "edicion", "tema": "temas", "fuente": "fuentes", "escanear": "fuentes"}.get(
+            operation, "aprendizaje")
+        anchor = "senales" if operation.endswith("-interes") else None
+        return redirect(url_for("options", seccion=section, _anchor=anchor), 303)
 
     @app.template_filter("fecha")
     def format_date(value):

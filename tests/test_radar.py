@@ -18,7 +18,7 @@ from defusedxml.common import DefusedXmlException
 from advisories import security_notices
 from app import create_app
 from engine import (SOURCES, Store, cleanup, date_of_edition, edition_candidates, feedback, ingest,
-                    preferences, rank, save_edition, scheduler, select, settings, similar)
+                    learning_timeline, preferences, rank, save_edition, scheduler, select, settings, similar)
 from feeds import PublisherRedirects, canonical_url, plain_text, read_entries
 from market import BITCOIN, STOCKS, recent_change, scan_market
 
@@ -38,6 +38,23 @@ class EditorialTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.store = Store(Path(self.temp.name) / "radar.db")
         self.now = int(datetime(2026, 12, 14, 12, tzinfo=ZoneInfo("Europe/Madrid")).timestamp())
+
+    def test_learning_timeline_counts_retained_actions_on_madrid_calendar_days(self):
+        madrid = ZoneInfo("Europe/Madrid")
+        now = int(datetime(2026, 3, 29, 12, tzinfo=madrid).timestamp())
+        start = int(datetime(2026, 3, 23, tzinfo=madrid).timestamp())
+        with self.store.connect() as db:
+            learned = preferences(db, now, enabled=False)
+            self.assertEqual(learning_timeline(db, now, learned)["totals"]["total"], 0)
+            events = (("more", start - 1), ("more", start), ("read", now - 1),
+                      ("saved", now), ("quality", now), ("less", now + 1))
+            db.executemany("INSERT INTO learning VALUES (?, ?, 'apple', 'apple-news', '[]', ?)",
+                           [(index, action, timestamp) for index, (action, timestamp) in enumerate(events, 1)])
+            chart = learning_timeline(db, now, learned)
+        self.assertEqual(chart["totals"], {"read": 1, "positive": 2, "negative": 1, "total": 4})
+        self.assertEqual([row["total"] for row in chart["days"]], [1, 0, 0, 0, 0, 0, 3])
+        self.assertEqual(chart["days"][0]["label"], "23/03")
+        self.assertEqual(chart["max"], 3)
 
     def test_editorial_calibration(self):
         cases = json.loads(Path(__file__).with_name("calibration.json").read_text(encoding="utf-8"))
@@ -608,6 +625,25 @@ class EditorialTests(unittest.TestCase):
 
 
 class DefensiveChecks(unittest.TestCase):
+    def test_settings_keeps_source_actions_in_sources_and_paused_preferences_visible(self):
+        with tempfile.TemporaryDirectory() as location, patch.dict(os.environ, {"RADAR_AUTH_ENABLED": "0"}):
+            app = create_app(location)
+            store = app.extensions["radar_store"]
+            with store.connect() as db:
+                db.execute("INSERT INTO settings VALUES ('learning', 'false')")
+                db.execute("INSERT INTO learning_ignored VALUES ('synology', 'container manager')")
+            client = app.test_client()
+            self.assertIn(b"/ajustes/recuperar-interes", client.get("/ajustes").data)
+            with client.session_transaction() as browser:
+                csrf = browser["csrf"]
+            with patch("app.learning_timeline", side_effect=AssertionError("Unexpected chart query")):
+                response = client.post("/ajustes/fuente", data={"csrf": csrf, "source": "apple-news"},
+                                       follow_redirects=True)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.request.path, "/ajustes")
+                self.assertEqual(response.request.args["seccion"], "fuentes")
+                self.assertIn("Reactivar", response.get_data(as_text=True))
+
     def test_interest_block_keeps_its_published_items_when_settings_change(self):
         with tempfile.TemporaryDirectory() as location, patch.dict(os.environ, {"RADAR_AUTH_ENABLED": "0"}):
             app = create_app(location)

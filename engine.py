@@ -30,6 +30,8 @@ TRANSLATED_BODY_LIMIT = 3500
 SPANISH_MARGIN = 8
 SCAN_RETRY_SECONDS = 15 * 60
 REACTIONS = {"more": 8, "less": -8, "quality": -12, "saved": 4, "read": 0.25}
+READ_AFFINITY_CAP = 2
+FULL_AFFINITY_SUPPORT = 3
 STOPWORDS = set(("para sobre como esta este estas estos desde entre puede nuevo nueva nuevos nuevas "
                  "todo todos ahora tras cada sido the with that this from what which their your "
                  "have more will first has and are not por del con los las una sus más han puede "
@@ -64,8 +66,12 @@ CONCEPTS = {
                 "correccion de errores": ("error correction", "correccion de errores")},
 }
 LEARNING_GENERIC = GENERIC_NEGATIVE_TERMS | frozenset(
-    "synology nas diskstation apple iphone ipad macbook mac bitcoin btc inteligencia artificial ai ia seguros seguro nuclear quantum cuántica cuantica datos lanzamiento actualizacion update release new nueva nuevas presenta version versiones version announced announces now users mejores mejor".split()
-)
+    ("synology nas diskstation apple iphone ipad macbook mac bitcoin btc inteligencia artificial ai ia seguros seguro "
+     "nuclear quantum cuantica datos lanzamiento actualizacion actualizaciones update release new nueva nuevas presenta "
+     "version versiones announced announces now users mejores mejor mejoras noticia noticias novedades ultima ultimas "
+     "latest disponible guia tutorial").split()
+) | frozenset(("inteligencia artificial", "energia nuclear", "nuclear energy", "nuclear power",
+               "computacion cuantica", "quantum computing", "el seguro"))
 TOPIC_IMPACT = {
     "apple": ("automatización", "privacidad", "nueva versión", "atajos", "shortcuts",
               "ajustes", "permisos", "app permission", "app permissions"),
@@ -260,7 +266,10 @@ def _learning_features(topic, title, fallback):
         aliases = TOPICS[topic].get("aliases", {}).get(keyword.casefold(), ())
         matching = [alias for alias in (keyword, *aliases) if contains(tokens, alias)]
         key = " ".join(words(keyword))
-        if (matching and key not in LEARNING_GENERIC and key
+        if matching and key in LEARNING_GENERIC:
+            consumed.update(word for alias in matching for word in words(alias))
+            continue
+        if (matching and key
                 and not set(words(key)).issubset(consumed)
                 and not any(set(words(key)) <= set(words(c)) for c in concepts)):
             concepts.append(key)
@@ -280,12 +289,13 @@ def preferences(db, now, enabled=True):
     state = {"familiar": set(), "seen_sources": set(), "ignored": set(), "support": {}}
     if not enabled:
         return by_topic, by_keyword, by_source, state
+    read_topics, read_features = Counter(), Counter()
     state["ignored"] = {(row["topic"], row["feature"]) for row in db.execute("SELECT * FROM learning_ignored")}
     # No destructive migration: reinterpret old events using the original title where available.
     signals = db.execute("""
         SELECT l.*, a.title_original, a.title FROM learning l
-        LEFT JOIN article a ON a.id=l.article WHERE l.time >= ?
-    """, (now - 180 * DAY,))
+        LEFT JOIN article a ON a.id=l.article WHERE l.time BETWEEN ? AND ?
+    """, (now - 180 * DAY, now))
     for signal in signals:
         action = signal["action"]
         age = max(0, now - signal["time"])
@@ -296,20 +306,24 @@ def preferences(db, now, enabled=True):
         topic = signal["topic"]
         if topic not in TOPICS:
             continue
-        by_topic[topic] += weight
+        topic_weights, feature_weights = (read_topics, read_features) if action == "read" else (by_topic, by_keyword)
+        topic_weights[topic] += weight
         if action in ("more", "saved"):
             state["seen_sources"].add(signal["source"])
-        features = learning_features(topic, signal["title_original"] or signal["title"] or "",
-                                     json.loads(signal["keywords"]))
+        title = signal["title_original"] or signal["title"]
+        features = (learning_features(topic, title) if title
+                    else learning_features(topic, "", json.loads(signal["keywords"])))
         for feature in features:
             key = (topic, feature)
             if key in state["ignored"]:
                 continue
-            by_keyword[key] += weight
+            feature_weights[key] += weight
             if action in ("more", "saved", "less"):
                 state["familiar"].add(key)
             if action in ("more", "saved") and age <= 60 * DAY:
                 state["support"].setdefault(key, set()).add(signal["article"])
+    by_topic.update({key: min(weight, READ_AFFINITY_CAP) for key, weight in read_topics.items()})
+    by_keyword.update({key: min(weight, READ_AFFINITY_CAP) for key, weight in read_features.items()})
     return by_topic, by_keyword, by_source, state
 
 
@@ -318,7 +332,7 @@ def learning_suggestions(config, learned):
     _, weights, _, state = learned
     suggestions = []
     for (topic, feature), articles in state["support"].items():
-        if len(articles) < 3 or weights[topic, feature] < 8:
+        if len(articles) < FULL_AFFINITY_SUPPORT or weights[topic, feature] < 8:
             continue
         info = config["topics"][topic]
         configured = {" ".join(words(keyword)) for keyword in info["keywords"]}
@@ -329,6 +343,32 @@ def learning_suggestions(config, learned):
             continue
         suggestions.append((topic, feature, len(articles), weights[topic, feature]))
     return sorted(suggestions, key=lambda item: (-item[2], -item[3], item[0], item[1]))[:8]
+
+
+@lru_cache(maxsize=len(TOPICS))
+def default_topic_terms(topic):
+    info = TOPICS[topic]
+    phrases = {normalized_phrase(word) for word in info["keywords"]}
+    phrases.update(normalized_phrase(alias) for aliases in info.get("aliases", {}).values() for alias in aliases)
+    canonical = {normalized_phrase(concept) for concept, aliases in CONCEPTS.get(topic, {}).items()
+                 if any(normalized_phrase(word) in phrases for word in (concept, *aliases))}
+    return phrases | canonical
+
+
+def trial_interests(suggestions):
+    terms = {}
+    for topic, feature, _, _ in suggestions:
+        # A default removed from a topic can still be added manually in Ajustes.
+        if normalized_phrase(feature) not in default_topic_terms(topic):
+            terms.setdefault(topic, []).append(feature)
+    return terms
+
+
+def ranking_preferences(db, now, config):
+    """Prepare the visible interests to try for one scan or edition."""
+    learned = preferences(db, now, config["learning"])
+    learned[3]["trial_terms"] = trial_interests(learning_suggestions(config, learned))
+    return learned
 
 
 def learning_metrics(db, now):
@@ -348,30 +388,37 @@ def learning_metrics(db, now):
             FROM edition_article e JOIN article a ON a.id=e.article
             WHERE e.day BETWEEN ? AND ?
         """, (first.isoformat(), last.isoformat())).fetchone()
-        result.append(dict(row))
+        result.append(dict(row, first=first.isoformat(), last=last.isoformat()))
     return result
 
 
 def learning_timeline(db, now, learned):
-    """Daily retained learning signals in Madrid, not an invented model score."""
-    today = datetime.fromtimestamp(now, ZoneInfo(PROFILE["timezone"])).date()
-    days = [(today - timedelta(days=offset)).isoformat() for offset in range(6, -1, -1)]
-    series = {day: {"day": day, "read": 0, "positive": 0, "negative": 0} for day in days}
+    """Count retained actions in the last seven Madrid calendar days."""
     zone = ZoneInfo(PROFILE["timezone"])
-    for row in db.execute("SELECT action, time FROM learning WHERE time >= ?", (now - 8 * DAY,)):
+    today = datetime.fromtimestamp(now, zone).date()
+    first = today - timedelta(days=6)
+    start = int(datetime.combine(first, datetime.min.time(), zone).timestamp())
+    days = [first + timedelta(days=offset) for offset in range(7)]
+    series = {day.isoformat(): {"day": day.isoformat(), "label": day.strftime("%d/%m"),
+                                "read": 0, "positive": 0, "negative": 0} for day in days}
+    categories = {"read": "read", "more": "positive", "saved": "positive", "less": "negative", "quality": "negative"}
+    for row in db.execute("SELECT action, time FROM learning WHERE time BETWEEN ? AND ?", (start, now)):
         day = datetime.fromtimestamp(row["time"], zone).date().isoformat()
-        if day not in series:
-            continue
-        category = {"read": "read", "more": "positive", "saved": "positive",
-                    "less": "negative", "quality": "negative"}.get(row["action"])
+        category = categories.get(row["action"])
         if category:
             series[day][category] += 1
     rows = list(series.values())
-    maximum = max(1, max(row["read"] + row["positive"] + row["negative"] for row in rows))
+    keys = ("read", "positive", "negative")
+    totals = {key: sum(row[key] for row in rows) for key in keys}
+    totals["total"] = sum(totals.values())
     for row in rows:
-        for key in ("read", "positive", "negative"):
+        row["total"] = sum(row[key] for key in keys)
+    maximum = max(1, max(row["total"] for row in rows))
+    for row in rows:
+        for key in keys:
             row[key + "_pct"] = round(100 * row[key] / maximum, 2)
-    return {"days": rows, "max": maximum, "features": sum(abs(weight) >= 1 for weight in learned[1].values())}
+    return {"days": rows, "max": maximum, "totals": totals,
+            "features": sum(abs(weight) >= 1 for weight in learned[1].values())}
 
 
 def nuclear_milestone(tokens):
@@ -511,6 +558,7 @@ def rank(article, source, config, learned, now):
         "rumor", "rumors", "rumores", "filtración", "filtraciones", "leak", "leaks", "rumour", "rumours",
     ))
     opinion = any(contains(title, word) for word in ("opinión", "editorial", "opinion"))
+    trial_terms = learned[3].get("trial_terms", {})
     topic_scores = []
     for key in source["topics"]:
         topic = config["topics"][key]
@@ -529,13 +577,18 @@ def rank(article, source, config, learned, now):
         match, headline, hits = topic_matches(topic["keywords"], title, summary, aliases)
         if focused_bitcoin and key == "bitcoin" and not hits and contains(title, "btc"):
             match, headline, hits = 16, True, ["BTC"]
+        trial = None
         if iaea_reason and key == "nuclear":
-            topic_scores.append((max(17, match), True, key, hits))
-        elif hits:
-            topic_scores.append((match, headline, key, hits))
+            match, headline = max(17, match), True
+        elif not headline:
+            trial = next((feature for feature in trial_terms.get(key, ()) if contains(title, feature)), None)
+            if trial:
+                match, headline, hits = 16, True, [trial]
+        if headline or hits:
+            topic_scores.append((match, headline, key, hits, trial))
     if not topic_scores:
         return None
-    match, headline, topic, hits = max(topic_scores, key=lambda choice: (choice[1], choice[0]))
+    match, headline, topic, hits, trial = max(topic_scores, key=lambda choice: (choice[1], choice[4] is None, choice[0]))
     if topic == "bitcoin" and any(contains(title, word) for word in
                                   ("predicción", "predice", "pronóstico de precio", "objetivo de precio",
                                    "price prediction", "price forecast", "precio hoy", "price today")):
@@ -545,15 +598,18 @@ def rank(article, source, config, learned, now):
     keywords = learning_features(topic, article["title"])
     keys = [(topic, word) for word in keywords if (topic, word) not in state["ignored"]]
     signals = [keyword_weights[key] for key in keys]
-    # Smooth bounded impact; a specific dislike cannot drown out the entire topic.
-    positive = max([0, *signals])
+    # Full positive affinity needs evidence from several separate articles.
+    support = state["support"]
+    positive = max((weight * min(1, max(1, len(support.get(key, ()))) / FULL_AFFINITY_SUPPORT)
+                    for key, weight in zip(keys, signals) if weight > 0), default=0)
     negative = min([0, *signals])
     adjustment = 3 * tanh(topic_weights[topic] / 24) + 17 * tanh((positive + negative) / 18)
-    known = [key for key in keys if key in state["familiar"]]
-    new_features = [key for key in keys if key not in state["familiar"]]
-    structured_novelty = any(feature in CONCEPTS.get(topic, {}) for _, feature in new_features)
-    discover = negative >= -3 and (structured_novelty or (not known and len(new_features) >= 2)
-                or (source["discover"] and source["id"] not in state["seen_sources"] and not known))
+    recognized = set(CONCEPTS.get(topic, {})) | {normalized_phrase(hit).strip() for hit in hits}
+    new_subtopic = next((feature for topic_key, feature in keys
+                        if feature in recognized and (topic_key, feature) not in state["familiar"]), None)
+    explore_source = (source["discover"] and source["id"] not in state["seen_sources"]
+                      and state["familiar"].isdisjoint(keys))
+    discover = negative >= -3 and bool((config["learning"] and (new_subtopic or trial)) or explore_source)
     official = source["official"]
     if topic == "apple" and not official:
         rumor = rumor or any(contains(title, phrase) for phrase in APPLE_SPECULATION)
@@ -589,6 +645,8 @@ def rank(article, source, config, learned, now):
     score = sum(criteria[key] * weight for key, weight in config["weights"].items()) / 100
     score -= 15 * flags + 16 * rumor + 5 * opinion + 8 * promotion
     reason = iaea_reason or ("Coincide con " if headline else "El extracto menciona ") + ", ".join(hits[:3])
+    if trial:
+        reason = "Interés en prueba · " + trial
     if official:
         reason += " · Fuente oficial"
     if event and not iaea_reason:
@@ -602,8 +660,9 @@ def rank(article, source, config, learned, now):
         reason += " · Afinidad aprendida" + (": " + strongest[1] if strongest and keyword_weights[strongest] > 0 else "")
     elif adjustment < -2:
         reason += " · Menor afinidad aprendida"
-    if discover:
-        reason += " · Descubrimiento" + (": " + new_features[0][1] if new_features else "")
+    if discover and not trial:
+        reason += (" · Subtema por descubrir · " + new_subtopic
+                   if config["learning"] and new_subtopic else " · Fuente por descubrir")
     if watching:
         reason += " · En seguimiento"
     return dict(article, source=source["id"], topic=topic, score=round(clamp(score), 1),
@@ -749,7 +808,7 @@ def edition_candidates(db, timestamp, config, minimum_score=None):
         WHERE a.published BETWEEN ? AND ?
     """, (timestamp - config["max_age_days"] * DAY, timestamp)).fetchall()
     prior = [row for row in recent if row["already_published"] or row["read_at"] is not None]
-    learned = preferences(db, timestamp, config["learning"])
+    learned = ranking_preferences(db, timestamp, config)
     ranked = []
     for row in recent:
         if row["already_published"] or row["read_at"] is not None or row["blocked"]:
@@ -861,7 +920,7 @@ def local_translate(articles):
 def ingest(store, now):
     with store.connect() as db:
         config = settings(db)
-        learned = preferences(db, now, config["learning"])
+        learned = ranking_preferences(db, now, config)
         blocked = {row[0] for row in db.execute("SELECT source FROM source_state WHERE blocked")}
         known = {row["url"]: row for row in db.execute("""
             SELECT url, title_original, title, summary, body, translated FROM article WHERE published >= ?

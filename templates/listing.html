@@ -31,7 +31,7 @@
     {% endif %}
   </div>
   {% if current_edition and not show_dismissed and scan_stale %}
-  <p class="notice">El último escaneo lleva varias horas sin actualizarse. <a href="{{ url_for('options') }}#fuentes">Ver fuentes</a></p>
+  <p class="notice">El último escaneo lleva varias horas sin actualizarse. <a href="{{ url_for('options', seccion='fuentes') }}">Ver fuentes</a></p>
   {% endif %}
   {% if current_edition and not show_dismissed and (market_alerts or security_alerts) %}
   <details class="alerts-fold">
@@ -119,7 +119,7 @@
         {% elif section == 'edicion' %}
           <h2>{{ 'Esta temática no tiene publicaciones en la edición' if topic else 'La edición todavía está vacía' }}</h2>
           <p>{{ 'La selección solo incluye publicaciones que superan tu filtro editorial.' if config.last_scan else 'La primera edición se prepara tras el escaneo inicial.' }}</p>
-          {% if not topic %}<a href="{{ url_for('options') }}#fuentes">Ver estado de las fuentes</a>{% endif %}
+          {% if not topic %}<a href="{{ url_for('options', seccion='fuentes') }}">Ver estado de las fuentes</a>{% endif %}
         {% elif section == 'biblioteca' %}
           <h2>No hay artículos guardados{{ ' en esta temática' if topic else '' }}</h2>
           <p>Puedes guardar publicaciones desde el lector.</p>

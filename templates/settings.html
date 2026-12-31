@@ -1,106 +1,159 @@
 {% extends "base.html" %}
 {% block title %}Ajustes · SuperRadar{% endblock %}
-{% block main_class %}section-page{% endblock %}
+{% block main_class %}section-page settings-page{% endblock %}
 {% block content %}
+{% set active = settings_section|default('aprendizaje') %}
 <div class="masthead"><h1>Ajustes</h1></div>
-<div class="settings-grid">
-  <section class="panel">
-    <h2>Edición y almacenamiento</h2>
-    <form method="post" action="{{ url_for('update_options', operation='guardar') }}">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <div class="fields">
-      {% for key, label in [('threshold','Umbral editorial /100'), ('target_max','Máximo de destacadas'), ('interest_floor','Mínimo «También de interés»'), ('interest_max','Máximo «También de interés»'), ('scan_hours','Horas entre escaneos'), ('retention_days','Días de conservación'), ('storage_mb','Presupuesto en MB')] %}
-        <label>{{ label }} <input type="number" name="{{ key }}" value="{{ config[key] }}" min="{{ limits[key][0] }}" max="{{ limits[key][1] }}" required></label>
-      {% endfor %}
+<nav class="settings-nav" aria-label="Secciones de ajustes">
+  {% for key, label in [('aprendizaje', 'Aprendizaje'), ('edicion', 'Edición'), ('temas', 'Temáticas'), ('fuentes', 'Fuentes')] %}
+  <a href="{{ url_for('options', seccion=key) }}"{% if active == key %} aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+
+{% if active == 'aprendizaje' %}
+<div class="settings-stack" id="aprendizaje">
+  <div class="settings-columns">
+    <section class="panel" aria-labelledby="actividad">
+      <div class="settings-heading">
+        <h2 id="actividad">Actividad de aprendizaje</h2>
+        <p class="muted">Acciones registradas en los últimos 7 días</p>
       </div>
-      {% for key, label in [('learning','Aprendizaje adaptativo'), ('cleanup','Limpieza automática'), ('foreign_official','Fuentes en inglés traducidas')] %}
-      <label class="checkbox"><input type="checkbox" name="{{ key }}" {% if config[key] %}checked{% endif %}> {{ label }}</label>
-      {% endfor %}
-      <p class="muted">Los guardados se conservan. Base de datos: {{ '%.2f'|format(usage / 1000000)|replace('.', ',') }} MB.</p>
-      <button class="primary">Guardar ajustes</button>
-    </form>
-  </section>
-  <section class="panel">
-    <h2>Mi algoritmo</h2>
-    <p>Edición a las {{ '%02d:00'|format(config.edition_hour) }} · {{ config.discovery_percent }} % de descubrimiento.</p>
-    <p class="settings-link"><a href="{{ url_for('discarded') }}">Ver noticias descartadas cerca del umbral</a></p>
-    {% for key, info in config.topics.items() %}
-    <details class="topic-setting">
-      <summary>{{ info.name }} <span class="muted mono">{{ '%+.1f'|format(learned[0][key]) }}</span></summary>
-      <form method="post" action="{{ url_for('update_options', operation='tema') }}" class="topic-fields">
-        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="topic" value="{{ key }}">
-        <label>Prioridad <input type="number" name="priority" min="0" max="100" value="{{ info.priority }}" required></label>
-        <label>Palabras clave, separadas por comas <textarea name="keywords" required maxlength="3000">{{ info.keywords|join(', ') }}</textarea></label>
-        <label>Términos excluidos, uno por línea <textarea name="excluded" maxlength="1000">{{ info.excluded|join('\n') }}</textarea></label>
-        <button>Guardar temática</button>
-      </form>
-    </details>
-    {% endfor %}
-    <h3>Intereses aprendidos</h3>
-    <p class="muted">La lectura es una señal ligera; guardar y pedir más tienen mayor peso. La baja calidad afecta solo a la fiabilidad del medio. Las señales pierden la mitad de su peso cada 60 días.</p>
-    {% if learned_terms %}
-    <ul class="source-list">
-      {% for topic, feature, weight in learned_terms %}
-      <li><div><strong>{{ feature }}</strong> · <span class="muted">{{ config.topics[topic].name }}</span>
-        <div class="mono">{{ '%+.1f'|format(weight) }}</div></div>
-        <form method="post" action="{{ url_for('update_options', operation='ignorar-interes') }}">
-          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="topic" value="{{ topic }}"><input type="hidden" name="feature" value="{{ feature }}">
-          <button>Ignorar señal</button>
-        </form></li>
-      {% endfor %}
-    </ul>
-    {% else %}<p class="muted">Sin señales suficientes todavía.</p>{% endif %}
-    {% if suggestions %}
-    <h3>Nuevos intereses sugeridos</h3>
-    <p class="muted">Solo se añaden al perfil editorial si los aceptas.</p>
-    <ul class="source-list">
-    {% for topic, feature, count, weight in suggestions %}
-      <li><div><strong>{{ feature }}</strong><div class="muted">{{ config.topics[topic].name }} · {{ count }} noticias valoradas</div></div>
-        <form method="post" action="{{ url_for('update_options', operation='aceptar-interes') }}">
-        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="topic" value="{{ topic }}"><input type="hidden" name="feature" value="{{ feature }}"><button>Añadir</button></form>
-      </li>
-    {% endfor %}
-    </ul>
-    {% endif %}
-    {% if ignored %}
-    <details><summary>Señales ignoradas</summary>
-      {% for topic, feature in ignored %}
-      <form method="post" action="{{ url_for('update_options', operation='recuperar-interes') }}">
-        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="topic" value="{{ topic }}"><input type="hidden" name="feature" value="{{ feature }}">
-        <p>{{ feature }} · {{ config.topics[topic].name }} <button>Recuperar</button></p>
-      </form>
-      {% endfor %}
-    </details>
-    {% endif %}
-    <h3>Evolución del aprendizaje · 7 días</h3>
-    <p class="muted"><strong>{{ evolution.features }}</strong> subtemas o señales específicas con peso activo. El gráfico cuenta eventos vigentes; las valoraciones retiradas dejan de contar.</p>
-    <div class="learning-chart" role="group" aria-label="Señales de aprendizaje durante los últimos siete días">
-      {% for point in evolution.days %}
-      <div class="learning-day">
-        <span class="mono">{{ point.day[8:] }}/{{ point.day[5:7] }}</span>
-        <svg class="learning-track" viewBox="0 0 100 8" preserveAspectRatio="none" role="img" aria-label="{{ point.day }}: {{ point.positive }} favorables, {{ point.negative }} negativas, {{ point.read }} lecturas">
-          <rect class="learning-positive" x="0" y="0" width="{{ point.positive_pct }}" height="8"/>
-          <rect class="learning-negative" x="{{ point.positive_pct }}" y="0" width="{{ point.negative_pct }}" height="8"/>
-          <rect class="learning-read" x="{{ point.positive_pct + point.negative_pct }}" y="0" width="{{ point.read_pct }}" height="8"/>
-        </svg><span class="mono">{{ point.positive + point.negative + point.read }}</span>
+      {% if not config.learning %}
+      <p class="notice">El aprendizaje está pausado. <a href="{{ url_for('options', seccion='edicion', _anchor='aprendizaje-adaptativo') }}">Cambiar en Edición</a></p>
+      {% endif %}
+      {% set series = [('positive', 'A favor', 'Interesa y guardados'), ('negative', 'En contra', 'No interesa y poca calidad'), ('read', 'Lecturas', 'Marcadas como leídas')] %}
+      <dl class="learning-legend">
+        {% for key, label, meaning in series %}
+        <div>
+          <dt><span class="learning-swatch learning-{{ key }}" aria-hidden="true"></span>{{ label }}</dt>
+          <dd><strong class="mono">{{ evolution.totals[key] }}</strong><small>{{ meaning }}</small></dd>
+        </div>
+        {% endfor %}
+      </dl>
+      {% if evolution.totals.total %}
+      <figure class="learning-chart">
+        <div class="learning-day learning-axis" aria-hidden="true">
+          <span>Fecha</span><span class="learning-scale"><span>0</span><span>{{ evolution.max }}</span></span><span>Total</span>
+        </div>
+        {% for point in evolution.days %}
+        <div class="learning-day{% if loop.last %} learning-today{% endif %}">
+          <time datetime="{{ point.day }}"{% if loop.last %} title="Hoy"{% endif %}>{{ point.label }}</time>
+          <svg class="learning-track" viewBox="0 0 100 8" preserveAspectRatio="none" role="img" aria-label="{{ point.positive }} a favor, {{ point.negative }} en contra y {{ point.read }} lecturas">
+            <rect class="learning-positive" x="0" y="0" width="{{ point.positive_pct }}" height="8"/>
+            <rect class="learning-negative" x="{{ point.positive_pct }}" y="0" width="{{ point.negative_pct }}" height="8"/>
+            <rect class="learning-read" x="{{ point.positive_pct + point.negative_pct }}" y="0" width="{{ point.read_pct }}" height="8"/>
+          </svg>
+          <span class="learning-total">{{ point.total }}</span>
+        </div>
+        {% endfor %}
+        <figcaption class="muted">Una noticia puede sumar varias acciones. El recuento refleja las que siguen registradas.</figcaption>
+      </figure>
+      <details class="settings-disclosure">
+        <summary>Ver cifras por día</summary>
+        <table class="settings-table learning-numbers">
+          <thead><tr><th scope="col">Fecha</th>{% for _, label, _ in series %}<th scope="col">{{ label }}</th>{% endfor %}<th scope="col">Total</th></tr></thead>
+          <tbody>
+            {% for point in evolution.days %}
+            <tr><th scope="row"><time datetime="{{ point.day }}">{{ point.label }}</time></th><td>{{ point.positive }}</td><td>{{ point.negative }}</td><td>{{ point.read }}</td><td>{{ point.total }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </details>
+      {% else %}
+      <p class="learning-chart settings-empty muted">Las lecturas, los guardados y las valoraciones de los últimos 7 días aparecerán aquí.</p>
+      {% endif %}
+    </section>
+
+    <section class="panel" aria-labelledby="resumen-edicion">
+      <div class="settings-heading">
+        <h2 id="resumen-edicion">Tu edición en cifras</h2>
+        <p class="muted">Acciones que conservas sobre las noticias de cada periodo.</p>
       </div>
-      {% endfor %}
+      <table class="settings-table edition-metrics">
+        <thead>
+          <tr>
+            <th scope="col">Indicador</th>
+            {% for stats in metrics %}
+            <th scope="col">{{ 'Últimos 7 días' if loop.first else '7 días previos' }}<small>{{ stats.first[8:] }}/{{ stats.first[5:7] }}–{{ stats.last[8:] }}/{{ stats.last[5:7] }}</small></th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Publicadas</th>{% for stats in metrics %}<td>{{ stats.total }}</td>{% endfor %}</tr>
+          {% for key, label in [('read', 'Leídas'), ('saved', 'Guardadas'), ('liked', 'Interesan'), ('rejected', 'Rechazadas'), ('discovery', 'Publicadas como descubrimiento')] %}
+          <tr>
+            <th scope="row">{{ label }}</th>
+            {% for stats in metrics %}
+            <td>{% if stats.total %}{{ (100 * stats[key] / stats.total)|round|int }} %<small>{{ stats[key] }} de {{ stats.total }}</small>{% else %}<span aria-label="Sin noticias en el periodo">—</span>{% endif %}</td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <p class="settings-footnote"><a href="{{ url_for('discarded') }}">Revisar descartadas cerca del umbral</a></p>
+    </section>
+  </div>
+
+  <section class="panel" aria-labelledby="senales">
+    <div class="settings-heading">
+      <h2 id="senales">Intereses y señales</h2>
+      <p class="muted">{{ evolution.features }} {{ 'subtema con peso activo' if evolution.features == 1 else 'subtemas con peso activo' }}. Guardar o valorar una noticia pesa más que leerla. «Poca calidad» reduce la valoración del medio. Cada señal pierde la mitad de su peso en 60 días.</p>
     </div>
-    <p class="learning-legend muted"><span><i class="learning-positive"></i> Favorables</span><span><i class="learning-negative"></i> Negativas</span><span><i class="learning-read"></i> Lecturas</span></p>
-    <p class="muted">Más señales no garantizan más precisión: compara también la calidad de tu edición y el descubrimiento real.</p>
-    <h3>Cómo va tu edición</h3>
-    <p class="muted">Últimos 7 días frente a los 7 anteriores. Interacciones actuales sobre noticias publicadas; no son una medida causal de la mejora.</p>
-    {% for stats in metrics %}
-    <details {% if loop.first %}open{% endif %}>
-      <summary>{{ 'Últimos 7 días' if loop.first else '7 días anteriores' }} · {{ stats.total }} noticias</summary>
-      {% if stats.total %}
-      {% for key, label in [('read','Leídas'), ('saved','Guardadas'), ('liked','Más como esta'), ('rejected','Rechazadas'), ('discovery','Descubrimiento real')] %}
-      <p>{{ label }} <span class="mono">{{ stats[key] }}/{{ stats.total }} · {{ (100 * stats[key] / stats.total)|round|int }}%</span></p>
+    <h3>Intereses sugeridos</h3>
+    {% if suggestions %}
+    <p class="muted">Los subtemas en prueba pueden aparecer en la edición al superar el filtro editorial.</p>
+    <ul class="source-list settings-action-list">
+      {% for topic, feature, count, _ in suggestions %}
+      <li>
+        <div><strong>{{ feature }}</strong><div class="muted">{{ config.topics[topic].name }} · {{ count }} noticias de interés o guardadas{% if feature in trial_terms.get(topic, ()) %} · En prueba{% endif %}</div></div>
+        <form class="controls" method="post" action="{{ url_for('update_options', operation='aceptar-interes') }}">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="topic" value="{{ topic }}"><input type="hidden" name="feature" value="{{ feature }}">
+          <button aria-label="Añadir {{ feature }} a {{ config.topics[topic].name }}">Añadir</button>
+          <button formaction="{{ url_for('update_options', operation='ignorar-interes') }}" aria-label="Ignorar {{ feature }} en {{ config.topics[topic].name }}">Ignorar</button>
+        </form>
+      </li>
       {% endfor %}
-      {% else %}<p class="muted">Aún no hay datos para comparar.</p>{% endif %}
+    </ul>
+    {% elif config.learning %}
+    <p class="muted">Las sugerencias aparecen cuando un subtema se repite en al menos tres noticias que te interesan o has guardado.</p>
+    {% endif %}
+
+    {% if learned_terms %}
+    <details class="settings-disclosure">
+      <summary>Ver señales por subtema</summary>
+      <p class="muted">Los pesos positivos favorecen publicaciones del subtema y los negativos reducen su afinidad.</p>
+      <ul class="source-list settings-action-list">
+        {% for topic, feature, weight in learned_terms %}
+        <li>
+          <div><strong>{{ feature }}</strong><div class="muted">{{ config.topics[topic].name }} · Peso de señal <span class="mono">{{ '%+.1f'|format(weight)|replace('.', ',') }}</span></div></div>
+          <form method="post" action="{{ url_for('update_options', operation='ignorar-interes') }}">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="topic" value="{{ topic }}"><input type="hidden" name="feature" value="{{ feature }}">
+            <button aria-label="Ignorar señal de {{ feature }} en {{ config.topics[topic].name }}">Ignorar</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
     </details>
-    {% endfor %}
-    <details class="reset">
+    {% endif %}
+
+    {% if ignored %}
+    <details class="settings-disclosure">
+      <summary>Señales ignoradas</summary>
+      <ul class="source-list settings-action-list">
+        {% for topic, feature in ignored %}
+        <li>
+          <div><strong>{{ feature }}</strong><div class="muted">{{ config.topics[topic].name }}</div></div>
+          <form method="post" action="{{ url_for('update_options', operation='recuperar-interes') }}">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="topic" value="{{ topic }}"><input type="hidden" name="feature" value="{{ feature }}">
+            <button aria-label="Recuperar señal de {{ feature }} en {{ config.topics[topic].name }}">Recuperar</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+
+    <details class="settings-disclosure reset">
       <summary>Restablecer aprendizaje</summary>
       <form method="post" action="{{ url_for('update_options', operation='restablecer') }}">
         <p>Se borrarán las preferencias aprendidas a partir de tus valoraciones, lecturas y guardados.</p>
@@ -109,31 +162,117 @@
     </details>
   </section>
 </div>
-<section class="panel sources" id="fuentes">
-  <div class="source-heading">
-    <div><h2>Fuentes</h2><p>Último escaneo · {{ config.get('last_scan')|fecha }}</p></div>
+
+{% elif active == 'edicion' %}
+<section class="panel" id="edicion" aria-labelledby="configurar-edicion">
+  <div class="settings-heading">
+    <h2 id="configurar-edicion">Configurar la edición</h2>
+    <p class="muted">Publicación a las {{ '%02d:00'|format(config.edition_hour) }} · {{ config.discovery_percent }} % de descubrimiento.</p>
+  </div>
+  <form method="post" action="{{ url_for('update_options', operation='guardar') }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="settings-form-grid">
+      <fieldset class="settings-fieldset">
+        <legend>Publicaciones</legend>
+        <div class="fields">
+          {% for key, label in [('threshold','Umbral editorial /100'), ('target_max','Máximo de destacadas'), ('interest_floor','Mínimo «También de interés»'), ('interest_max','Máximo «También de interés»')] %}
+          <label>{{ label }} <input type="number" name="{{ key }}" value="{{ config[key] }}" min="{{ limits[key][0] }}" max="{{ limits[key][1] }}" required></label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <fieldset class="settings-fieldset">
+        <legend>Escaneo y traducción</legend>
+        <div class="fields">
+          <label>Horas entre escaneos <input type="number" name="scan_hours" value="{{ config.scan_hours }}" min="{{ limits.scan_hours[0] }}" max="{{ limits.scan_hours[1] }}" required></label>
+        </div>
+        <label class="checkbox"><input type="checkbox" name="foreign_official"{% if config.foreign_official %} checked{% endif %}> Fuentes en inglés traducidas</label>
+      </fieldset>
+      <fieldset class="settings-fieldset">
+        <legend>Almacenamiento</legend>
+        <div class="fields">
+          {% for key, label in [('retention_days','Días de conservación'), ('storage_mb','Presupuesto en MB')] %}
+          <label>{{ label }} <input type="number" name="{{ key }}" value="{{ config[key] }}" min="{{ limits[key][0] }}" max="{{ limits[key][1] }}" required></label>
+          {% endfor %}
+        </div>
+        <label class="checkbox"><input type="checkbox" name="cleanup"{% if config.cleanup %} checked{% endif %}> Limpieza automática</label>
+        <p class="settings-footnote muted">Base de datos de {{ '%.2f'|format(usage / 1000000)|replace('.', ',') }} MB. Las noticias guardadas se conservan.</p>
+      </fieldset>
+      <fieldset class="settings-fieldset" id="aprendizaje-adaptativo">
+        <legend>Personalización</legend>
+        <label class="checkbox"><input type="checkbox" name="learning"{% if config.learning %} checked{% endif %}> Aprendizaje adaptativo</label>
+        <p class="settings-footnote muted">Ajusta la selección según tus lecturas, guardados y valoraciones.</p>
+      </fieldset>
+    </div>
+    <button class="primary">Guardar ajustes</button>
+  </form>
+</section>
+
+{% elif active == 'temas' %}
+<section class="panel" id="temas" aria-labelledby="configurar-temas">
+  <div class="settings-heading">
+    <h2 id="configurar-temas">Temáticas</h2>
+    <p class="muted">Abre una temática para ajustar su prioridad y sus palabras clave.</p>
+  </div>
+  {% for key, info in config.topics.items() %}
+  <details class="settings-disclosure topic-setting">
+    <summary><span>{{ info.name }}</span><span class="muted mono">Prioridad {{ info.priority }}</span></summary>
+    {% if learned[0][key] %}<p class="muted">Señal aprendida <span class="mono">{{ '%+.1f'|format(learned[0][key])|replace('.', ',') }}</span></p>{% endif %}
+    <form method="post" action="{{ url_for('update_options', operation='tema') }}" class="topic-fields">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="topic" value="{{ key }}">
+      <label class="topic-priority">Prioridad <input type="number" name="priority" min="0" max="100" value="{{ info.priority }}" required></label>
+      <label>Palabras clave, separadas por comas <textarea name="keywords" required maxlength="3000">{{ info.keywords|join(', ') }}</textarea></label>
+      <label>Términos excluidos, uno por línea <textarea name="excluded" maxlength="1000">{{ info.excluded|join('\n') }}</textarea></label>
+      <button>Guardar temática</button>
+    </form>
+  </details>
+  {% endfor %}
+</section>
+
+{% elif active == 'fuentes' %}
+<section class="panel" id="fuentes" aria-labelledby="estado-fuentes">
+  <div class="settings-heading source-heading">
+    <div><h2 id="estado-fuentes">Fuentes y escaneo</h2><p class="muted">Último escaneo · {{ config.get('last_scan')|fecha }}</p></div>
     <form method="post" action="{{ url_for('update_options', operation='escanear') }}">
-      <input type="hidden" name="csrf" value="{{ csrf }}"><button>Escanear ahora</button>
+      <input type="hidden" name="csrf" value="{{ csrf }}"><button class="primary">Escanear ahora</button>
     </form>
   </div>
   {% if config.funnel %}
-  <p class="muted">Último escaneo · {{ config.funnel.leidas or 0 }} entradas · {{ config.funnel.antiguas or 0 }} fuera del periodo · {{ config.funnel.sin_tema or 0 }} filtradas · {{ config.funnel.bajo_minimo or 0 }} bajo el mínimo · {{ config.funnel.interes or 0 }} candidatas de interés · {{ config.funnel.destacadas or 0 }} candidatas destacadas.</p>
+  <dl class="scan-summary">
+    {% for key, label in [('leidas', 'Entradas'), ('antiguas', 'Fuera del periodo'), ('sin_tema', 'Filtradas'), ('bajo_minimo', 'Bajo el mínimo'), ('interes', 'Candidatas de interés'), ('destacadas', 'Candidatas destacadas')] %}
+    <div><dt>{{ label }}</dt><dd class="mono">{{ config.funnel[key] or 0 }}</dd></div>
+    {% endfor %}
+  </dl>
   {% endif %}
   {% if config.translator_error %}<p role="status" class="notice">{{ config.translator_error }}</p>{% endif %}
-  <p><a href="{{ url_for('reddit') }}">Ver comunidades de Reddit ↗</a></p>
-  <ul class="source-list">
-  {% for key, source in sources.items() %}
-  {% set info = state.get(key) %}
-  <li>
-    <div><strong>{{ source.name }}</strong><div class="muted">{{ 'Castellano' if source.language == 'es' else 'Inglés · Traducción local' }}{% if source.language == 'en' and source.official %} · Oficial{% endif %} ·
-    {% if info and info.blocked %}Bloqueada{% elif source.language == 'en' and not config.foreign_official %}Traducción desactivada{% elif info and info.error %}{{ info.error }}{% elif info and info.checked %}{{ info['items'] }} entradas{% else %}Pendiente de escaneo{% endif %}
-    {% if learned[2][key] %} · Calidad aprendida {{ '%+.1f'|format(learned[2][key]) }}{% endif %}</div></div>
-    <form method="post" action="{{ url_for('update_options', operation='fuente') }}">
-      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="source" value="{{ key }}">
-      <button>{{ 'Reactivar' if info and info.blocked else 'Bloquear' }}</button>
-    </form>
-  </li>
+  <p class="settings-footnote"><a href="{{ url_for('reddit') }}">Ver comunidades de Reddit</a></p>
+  {% for language, label in [('es', 'Castellano'), ('en', 'Inglés · traducción local')] %}
+  {% set group = sources.items()|selectattr('1.language', 'equalto', language)|list %}
+  {% if group %}
+  <details class="settings-disclosure" open>
+    <summary>{{ label }} <span class="muted mono">{{ group|length }}</span></summary>
+    <ul class="source-list settings-action-list">
+      {% for key, source in group %}
+      {% set info = state.get(key) %}
+      <li>
+        <div>
+          <strong>{{ source.name }}</strong>
+          <div class="muted">
+            {% if info and info.blocked %}Bloqueada{% elif source.language == 'en' and not config.foreign_official %}Traducción desactivada{% elif info and info.error %}{{ info.error }}{% elif info and info.checked %}{{ info['items'] }} entradas{% else %}Pendiente de escaneo{% endif %}
+            {% if source.language == 'en' and source.official %} · Oficial{% endif %}
+            {% if learned[2][key] %} · Calidad aprendida {{ '%+.1f'|format(learned[2][key])|replace('.', ',') }}{% endif %}
+          </div>
+        </div>
+        <form method="post" action="{{ url_for('update_options', operation='fuente') }}">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="source" value="{{ key }}">
+          {% set action_label = 'Reactivar' if info and info.blocked else 'Bloquear' %}
+          <button aria-label="{{ action_label }} {{ source.name }}">{{ action_label }}</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
   {% endfor %}
-  </ul>
 </section>
+{% endif %}
 {% endblock %}
