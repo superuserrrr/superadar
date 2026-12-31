@@ -33,6 +33,8 @@
   {"id": "boe", "name": "BOE · Legislación", "topics": ["tax", "insurance", "nuclear"], "language": "es", "quality": 100, "official": true, "discover": false, "tax_filter": true, "url": "https://www.boe.es/rss/boe.php?s=1"},
   {"id": "boe-res", "name": "BOE · Otras disposiciones", "topics": ["tax", "insurance", "nuclear"], "language": "es", "quality": 100, "official": true, "discover": false, "tax_filter": true, "url": "https://www.boe.es/rss/boe.php?s=3"},
   {"id": "aeat", "name": "Agencia Tributaria", "topics": ["tax"], "language": "es", "quality": 100, "official": true, "discover": false, "tax_filter": true, "url": "https://sede.agenciatributaria.gob.es/Sede/todas-noticias.xml"},
+  {"id": "bde-publicaciones", "name": "Banco de España · Publicaciones", "topics": ["tax"], "language": "es", "quality": 100, "official": true, "discover": false, "macro_focus": "bde", "url": "https://www.bde.es/wbe/es/inicio/rss/rss-estudios-publicaciones/"},
+  {"id": "ep-macroeconomia", "name": "Europa Press · Macroeconomía", "topics": ["tax"], "language": "es", "quality": 91, "official": false, "discover": false, "macro_focus": "ep", "url": "https://www.europapress.es/rss/rss.aspx?ch=338"},
   {"id": "aseguranza", "name": "Grupo Aseguranza", "topics": ["insurance"], "language": "es", "quality": 88, "official": false, "discover": false, "url": "https://www.grupoaseguranza.com/rss/"},
   {"id": "segurosnews", "name": "SegurosNews", "topics": ["insurance"], "language": "es", "quality": 86, "official": false, "discover": true, "url": "https://segurosnews.com/feed"},
   {"id": "iaea", "name": "OIEA", "topics": ["nuclear"], "language": "en", "quality": 98, "official": true, "discover": false, "url": "https://www.iaea.org/feeds/news"},

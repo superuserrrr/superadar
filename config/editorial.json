@@ -33,7 +33,7 @@
       "aliases": {"wallet": ["wallets", "monedero", "monederos"], "minería": ["mining"], "reserva estratégica": ["reservas estratégicas"]}
     },
     "tax": {
-      "name": "Fiscalidad española",
+      "name": "Fiscalidad y economía española",
       "keywords": ["irpf", "agencia tributaria", "fiscalidad", "deducción", "tributario", "impuesto", "renta", "alquiler", "autónomos", "criptomonedas", "cataluña", "inversiones", "retenciones", "iva", "autoliquidación", "calendario del contribuyente", "hacienda"],
       "aliases": {
         "deducción": ["deducciones"], "tributario": ["tributaria", "tributarios", "tributarias", "tributación"],

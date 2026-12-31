@@ -69,6 +69,62 @@ class EditorialTests(unittest.TestCase):
                         self.assertEqual(result["topic"], case["topic"])
                     self.assertEqual(bool(result and result["score"] >= config["threshold"]), case["publish"])
 
+    def test_macroeconomy_requires_a_national_publication_or_decision(self):
+        summary = "El Índice de Precios de Consumo (IPC) recortó su tasa interanual, según los datos avanzados por el INE."
+        ipc = "El IPC se modera cinco décimas en diciembre y cierra el año en el 3,5% por la bajada de los carburantes"
+        path = "https://www.europapress.es/economia/macroeconomia-00338/noticia.html"
+        cases = (
+            (ipc, summary, path, True),
+            (ipc, summary, "https://www.europapress.es/galicia/noticia.html", False),
+            (ipc, summary.replace("avanzados", "definitivos"), path, False),
+            ("El IPC sube una décima en noviembre al 2,9%", summary, path, False),
+            ("Saiz destaca la moderación del IPC al 3,5% en diciembre", summary, path, False),
+            ("La economía española crece un 0,7% en el tercer trimestre", "Según el INE.", path, True),
+            ("La economía española podría crecer un 0,7% en el tercer trimestre", "Según el INE.", path, False),
+            ("El paro cae al 10,2% en el tercer trimestre", "Encuesta de Población Activa del INE en España.", path, True),
+            ("La tasa de paro de Chile cae al 9,7% en el trimestre", "Encuesta de Población Activa de Chile.", path, False),
+            ("El Congreso aprueba los Presupuestos Generales del Estado", "", path, True),
+            ("El Gobierno plantea aprobar los Presupuestos Generales del Estado", "", path, False),
+            ("Las ventas del comercio minorista bajan un 0,9% en noviembre", "Según el INE.", path, False),
+        )
+        with self.store.connect() as db:
+            config, learned = settings(db), preferences(db, self.now)
+            for title, extract, url, accepted in cases:
+                with self.subTest(title=title, url=url, extract=extract):
+                    result = rank(dict(title=title, summary=extract, url=url, published=self.now, full_text=False),
+                                  SOURCES["ep-macroeconomia"], config, learned, self.now)
+                    self.assertEqual(bool(result), accepted)
+                    if accepted:
+                        self.assertEqual(result["topic"], "tax")
+                        self.assertGreaterEqual(result["score"], config["threshold"])
+
+    def test_macroeconomy_only_adds_one_featured_item_even_after_another_scan(self):
+        def entry(source, suffix, title, summary=""):
+            return dict(url=source + suffix, title=title, summary=summary, body=summary,
+                        published=self.now, full_text=False)
+
+        bde = SOURCES["bde-publicaciones"]
+        ep = SOURCES["ep-macroeconomia"]
+        publications = [
+            entry(bde["url"], "proyecciones.html", "Proyecciones macroeconómicas e informe trimestral de la economía española. Cuarto trimestre 2026"),
+            entry(bde["url"], "boletin.html", "Boletín Estadístico. Noviembre 2026"),
+        ]
+        gdp = entry("https://www.europapress.es/economia/macroeconomia-00338/", "pib.html",
+                    "La economía española crece un 0,7% en el tercer trimestre", "Según el Instituto Nacional de Estadística (INE).")
+        with patch("engine.scan_market", return_value=None):
+            with patch("engine.fetch_all", return_value=[(ep, [gdp], None), (bde, publications, None)]):
+                ingest(self.store, self.now)
+        with self.store.connect() as db:
+            config = settings(db)
+            self.assertEqual(len(config["topics"]), 8)
+            self.assertEqual({row["source"] for row in edition_candidates(db, self.now, config)}, {bde["id"], ep["id"]})
+            self.assertEqual(db.execute("SELECT count(*) FROM article").fetchone()[0], 2)
+            save_edition(db, self.now, dict(config, threshold=85))
+            self.assertEqual(db.execute("SELECT count(*) FROM edition_interest").fetchone()[0], 0)
+            save_edition(db, self.now + 3600, config)
+            selected = db.execute("SELECT a.source FROM edition_article e JOIN article a ON a.id=e.article").fetchall()
+            self.assertEqual([row["source"] for row in selected], [bde["id"]])
+
     def test_scoring_and_learning(self):
         source = SOURCES["apple-news"]
         candidate = dict(published=self.now, title="Apple presenta las nuevas funciones de macOS e iOS",

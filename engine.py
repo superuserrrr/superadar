@@ -470,6 +470,55 @@ def iaea_impact(title):
     return None
 
 
+def macroeconomic_event(article, title, summary, feed):
+    """Require a concrete national release in the headline of the selected feed."""
+    if feed == "bde":
+        if (title.startswith(" proyecciones macroeconomicas e informe trimestral de la economia espanola ")
+                and re.search(r"\b(?:primer|segundo|tercer|cuarto) trimestre (?:de )?20\d{2}\b", title)):
+            return "Proyecciones trimestrales de la economía española"
+        if (title.startswith(" informe de estabilidad financiera ")
+                and re.search(r"\b(?:primavera|otono) (?:de )?20\d{2}\b", title)):
+            return "Informe semestral de estabilidad financiera"
+    if feed != "ep":
+        return None
+    link = urlsplit(article.get("url", ""))
+    if link.hostname != "www.europapress.es" or not link.path.startswith("/economia/macroeconomia-00338/"):
+        return None
+    if any(contains(title, word) for word in (
+        "prevé", "prevén", "previsión", "podría", "podrían", "espera", "esperan", "pronostica",
+    )):
+        return None
+    if contains(title, "presupuestos generales del estado") and any(contains(title, action) for action in (
+        "congreso aprueba", "gobierno prorroga", "entran en vigor", "publicados en el boe",
+    )):
+        return "Decisión sobre los Presupuestos Generales del Estado"
+    if not any(contains(summary, name) for name in ("ine", "instituto nacional de estadística")):
+        return None
+
+    rate = re.search(r"\b\d+(?:[.,]\d+)?\s*%", article["title"])
+    if (re.match(r" el ipc (?:se )?(?:modera|acelera|sube|baja|cae|repunta) ", title) and rate
+            and summary.startswith(" el indice de precios de consumo ipc ")
+            and any(contains(summary, word) for word in ("avanzados", "adelantados", "indicador adelantado"))
+            and (contains(title, "cierra el año") or re.search(
+                r"\b(?:cuatro|cinco|seis|siete|ocho|nueve|(?<!\d )[4-9]) decimas\b"
+                r"|\b(?:un|dos|tres) puntos? porcentuales\b", title))):
+        return "Avance del IPC con un movimiento relevante"
+
+    national = any(contains(title + summary, subject) for subject in (
+        "economía española", "pib español", "pib de españa", "en españa", "mercado laboral español",
+    ))
+    if not national or not contains(title + summary, "trimestre"):
+        return None
+    if (rate and re.match(r" (?:el pib|la economia espanola|espana) ", title)
+            and any(contains(title, verb) for verb in ("crece", "creció", "se estanca", "cae", "retrocede", "avanza"))):
+        return "Publicación del PIB trimestral de España"
+    if (re.match(r" (?:el paro|el empleo|la ocupacion|la tasa de paro|espana) ", title)
+            and contains(summary, "encuesta de población activa")
+            and (rate or re.search(r"\b\d{1,3}(?:\.\d{3})+\b", article["title"]))):
+        return "Publicación de la EPA trimestral de España"
+    return None
+
+
 @lru_cache(maxsize=256)
 def keyword_phrases(keyword, aliases):
     phrases = {normalized_phrase(word) for word in (keyword, *aliases)}
@@ -537,6 +586,10 @@ def rank(article, source, config, learned, now):
     iaea_reason = iaea_impact(title) if source["id"] == "iaea" else None
     if source["id"] == "iaea" and not iaea_reason:
         return None
+    macro_focus = source.get("macro_focus")
+    macro_reason = macroeconomic_event(article, title, summary, macro_focus) if macro_focus else None
+    if macro_focus and not macro_reason:
+        return None
     hardware_coverage = source.get("hardware") and any(contains(title, term) for term in (
         "presenta", "lanzamiento", "análisis", "review", "comparativa", "a prueba",
         "batería", "autonomía", "rendimiento", "reparación", "seguridad",
@@ -580,6 +633,8 @@ def rank(article, source, config, learned, now):
         trial = None
         if iaea_reason and key == "nuclear":
             match, headline = max(17, match), True
+        elif macro_reason and key == "tax":
+            match, headline = max(22, match), True
         elif not headline:
             trial = next((feature for feature in trial_terms.get(key, ()) if contains(title, feature)), None)
             if trial:
@@ -614,7 +669,7 @@ def rank(article, source, config, learned, now):
     if topic == "apple" and not official:
         rumor = rumor or any(contains(title, phrase) for phrase in APPLE_SPECULATION)
     apple_guide = topic == "apple" and headline and any(contains(title, phrase) for phrase in APPLE_GUIDANCE)
-    event = headline_event(title, summary, topic)
+    event = macro_reason or headline_event(title, summary, topic)
     watching = event is not None and any(
         contains(title, entity) for entity in config["topics"][topic].get("watchlist", ())
     )
@@ -644,14 +699,14 @@ def rank(article, source, config, learned, now):
                     freshness=100 * 0.5 ** (age / (3 * DAY)))
     score = sum(criteria[key] * weight for key, weight in config["weights"].items()) / 100
     score -= 15 * flags + 16 * rumor + 5 * opinion + 8 * promotion
-    reason = iaea_reason or ("Coincide con " if headline else "El extracto menciona ") + ", ".join(hits[:3])
+    reason = iaea_reason or macro_reason or ("Coincide con " if headline else "El extracto menciona ") + ", ".join(hits[:3])
     if trial:
         reason = "Interés en prueba · " + trial
     if official:
         reason += " · Fuente oficial"
-    if event and not iaea_reason:
+    if event and not (iaea_reason or macro_reason):
         reason += " · " + event
-    elif impact and not iaea_reason:
+    elif impact and not (iaea_reason or macro_reason):
         reason += " · Contexto de impacto"
     if actionable:
         reason += " · Aplicación práctica"
@@ -797,7 +852,7 @@ def select(candidates, limit, percentage, *, published=()):
 def edition_candidates(db, timestamp, config, minimum_score=None):
     minimum_score = config["threshold"] if minimum_score is None else minimum_score
     recent = db.execute("""
-        SELECT a.id, a.source, a.topic, a.published, a.title, a.title_original, a.full_text,
+        SELECT a.id, a.url, a.source, a.topic, a.published, a.title, a.title_original, a.full_text,
                a.keywords, a.score, a.reason, a.discover, a.kind, a.read_at, a.reaction,
                origin.summary AS summary_original, previous.article IS NOT NULL AS already_published,
                state.blocked
@@ -867,8 +922,15 @@ def save_edition(db, timestamp, config):
     if not (main_slots or interest_slots):
         return
     candidates = edition_candidates(db, timestamp, config, minimum_score=floor if interest_slots else threshold)
-    main_pool = [article for article in candidates if article["score"] >= threshold]
-    interest_pool = [article for article in candidates if article["score"] < threshold]
+    main_pool, interest_pool = [], []
+    macro_available = not any(SOURCES.get(row["source"], {}).get("macro_focus") for row in published)
+    for article in candidates:
+        above_threshold = article["score"] >= threshold
+        if SOURCES.get(article["source"], {}).get("macro_focus"):
+            if not (macro_available and above_threshold):
+                continue
+            macro_available = False
+        (main_pool if above_threshold else interest_pool).append(article)
     featured = select(main_pool, main_slots, config["discovery_percent"], published=main)
     supplementary = select(interest_pool, interest_slots, config["discovery_percent"], published=interest)
     chosen = featured + supplementary

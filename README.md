@@ -15,7 +15,7 @@ Compose crea el volumen `radar-data`. Para actualizar, conserva el proyecto y vu
 
 ### Actualizar con una imagen importada
 
-El TAR de SuperRadar 0.1.9 incluye todas las capas y el modelo de traducción local. Puedes importarlo en una instalación nueva o en un proyecto existente. [Descarga para Synology](https://github.com/superuserrrr/superadar/releases/tag/v0.1.9)
+El TAR de SuperRadar 0.1.10 incluye todas las capas y el modelo de traducción local. Puedes importarlo en una instalación nueva o en un proyecto existente. [Descarga para Synology](https://github.com/superuserrrr/superadar/releases/tag/v0.1.10)
 
 1. Importa el archivo de imagen en **Container Manager → Imagen → Añadir desde archivo**.
 2. En el YAML de tu proyecto existente, sustituye el bloque `build:` por `image: superradar:<versión>`, usando la etiqueta importada. Conserva el nombre del proyecto, la configuración de red y el volumen `radar-data:/app/data`.
@@ -39,7 +39,10 @@ Elige **Claro**, **Oscuro** o **Sistema** en el selector **Tema** de la barra su
 
 En **Mi edición**, los movimientos de mercado aparecen a partir de ±5 %. Bitcoin se compara con las últimas 24 horas usando CoinGecko. Nvidia (NVDA), AMD, Microsoft (MSFT), Alphabet (GOOGL), Broadcom (AVGO) y Palantir (PLTR) se comparan con el cierre anterior usando Nasdaq. Los avisos se comprueban en cada escaneo y muestran la fecha del dato.
 
-BeInCrypto en Español entra en Bitcoin con el mismo filtro que Bitfinanzas, CriptoNoticias y Cointelegraph. Para elEconomista.es, el catálogo consulta titulares de Bitcoin e IA vía Google Noticias y verifica el dominio del medio. El lector enlaza la publicación desde el agregador. En Fiscalidad española, el catálogo filtra las novedades oficiales de la Agencia Tributaria y del BOE.
+BeInCrypto en Español entra en Bitcoin con el mismo filtro que Bitfinanzas, CriptoNoticias y Cointelegraph. Para elEconomista.es, el catálogo consulta titulares de Bitcoin e IA vía Google Noticias y verifica el dominio del medio. El lector enlaza la publicación desde el agregador. En **Fiscalidad y economía española**, el catálogo filtra las novedades fiscales de la Agencia Tributaria y del BOE y aplica un criterio específico a la macroeconomía.
+
+- Del Banco de España selecciona las proyecciones trimestrales sobre España y el Informe de Estabilidad Financiera. Su RSS facilita la fecha, el titular y el enlace al informe original. [Banco de España · Publicaciones](https://www.bde.es/wbe/es/inicio/rss/rss-estudios-publicaciones/)
+- De Europa Press selecciona avances del IPC de especial magnitud o de cierre de año, PIB y EPA trimestrales con cifras atribuidas al INE, y decisiones confirmadas sobre los Presupuestos Generales del Estado. El RSS da acceso al titular, extracto y enlace. Ambas fuentes son públicas y se consultan sin claves. La edición admite como máximo una destacada macroeconómica al día. [Europa Press · Macroeconomía](https://www.europapress.es/rss/rss.aspx?ch=338)
 
 - Hace un primer escaneo al arrancar y vuelve a consultar las fuentes cada tres horas. A partir de las 06:00, hora peninsular española, publica la edición con los candidatos elegibles. Durante el mismo día puede sumar noticias nuevas hasta el máximo configurado. Debajo de las destacadas, **También de interés** muestra por defecto hasta ocho noticias de al menos 74 puntos que quedan por debajo del umbral editorial. Puedes ajustar su cupo en **Ajustes**.
 - Si falla un escaneo, espera 15 minutos antes de reintentarlo y puede publicar con los candidatos almacenados. En **Ajustes → Fuentes** puedes ver el resultado de las conexiones, el recuento de candidatos del último escaneo y solicitar otro.
