@@ -15,11 +15,13 @@ Compose crea el volumen `radar-data`. Para actualizar, conserva el proyecto y vu
 
 ### Actualizar con una imagen importada
 
-Usa el archivo de imagen completo (`-amd64.tar.gz`) en un NAS sin instalaciones previas. El archivo `-actualizacion-amd64.tar` es incremental y requiere las capas de la versión anterior en Docker. Los dos archivos tienen su propia suma en `SHA256SUMS`.
+El TAR de SuperRadar 0.1.9 incluye todas las capas y el modelo de traducción local. Puedes importarlo en una instalación nueva o en un proyecto existente. [Descarga para Synology](https://github.com/superuserrrr/superadar/releases/tag/v0.1.9)
 
 1. Importa el archivo de imagen en **Container Manager → Imagen → Añadir desde archivo**.
 2. En el YAML de tu proyecto existente, sustituye el bloque `build:` por `image: superradar:<versión>`, usando la etiqueta importada. Conserva el nombre del proyecto, la configuración de red y el volumen `radar-data:/app/data`.
 3. Aplica la configuración desde Container Manager y comprueba la versión en el pie de página. Para entrar directamente, usa `RADAR_AUTH_ENABLED: "0"` en el entorno del contenedor.
+
+Si Container Manager avisa de que el kernel carece de soporte para el límite de PIDs, elimina la línea `pids_limit` del servicio `superradar` en el YAML de ese mismo proyecto y aplica el cambio.
 
 ### Entrar directamente desde la red privada
 
