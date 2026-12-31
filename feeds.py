@@ -1,4 +1,6 @@
-"""Read bounded RSS and Atom feeds from the publisher list."""
+"""Read bounded RSS, Atom and Synology release notes from the publisher list."""
+import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -139,15 +141,54 @@ def bounded_response(request):
     return payload
 
 
+def read_synology_releases(payload, source):
+    package = source["synology_package"]
+    data = json.loads(payload)
+    if data["identify"] != package or data["type"] != "Package":
+        raise ValueError("El catálogo de Synology devolvió otro paquete")
+    versions = data["info"]["versions"]["DSM"]["7_x_series"]
+    if not isinstance(versions, list):
+        raise ValueError("Listado de versiones de Synology inválido")
+    releases = []
+    for release in versions:
+        version = release.get("version")
+        markup = release.get("content")
+        if not isinstance(version, str) or not isinstance(markup, str):
+            continue
+        stable = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)-(\d+)", version)
+        published = publication_time(release.get("publish_date", ""))
+        if not stable or release.get("beta") is True or published is None:
+            continue
+        content = plain_text(markup)
+        if not content or re.search(
+            r"\bthis (?:update|version|release) (?:was|has been|is) (?:recalled|withdrawn)\b",
+            content, re.IGNORECASE,
+        ):
+            continue
+        body = content[:16000]
+        summary = body[:900]
+        link = f"https://www.synology.com/es-es/releaseNote/{package}?model=DS224%2B&os=DSM&version=7_x_series"
+        article = dict(url=f"{link}#ver_{stable[4]}", title=f"{source['name']} {version}",
+                       published=published, summary=summary, body=body, full_text=len(body) > len(summary))
+        releases.append((published, tuple(map(int, stable.groups())), article))
+    return [max(releases, key=lambda release: release[:2])[2]] if releases else []
+
+
 def fetch(source):
     url = source["url"]
     try:
         parts = https_url(url)
         if not parts:
             raise ValueError("URL HTTPS inválida")
+        accept = "application/json" if source.get("synology_package") else (
+            "application/rss+xml, application/atom+xml, application/xml, text/xml"
+        )
         request = Request(url, headers={"User-Agent": "SuperRadar/0.1 (lector RSS personal)",
-                                        "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml"})
-        return source, read_entries(bounded_response(request), url, source.get("publisher_host")), None
+                                        "Accept": accept})
+        payload = bounded_response(request)
+        entries = (read_synology_releases(payload, source) if source.get("synology_package") else
+                   read_entries(payload, url, source.get("publisher_host")))
+        return source, entries, None
     except Exception as error:
         return source, [], f"{type(error).__name__}: {error}"[:180]
 

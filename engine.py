@@ -40,8 +40,8 @@ GENERIC_NEGATIVE_TERMS = frozenset("apple iphone bitcoin synology lanza anuncia 
 # Canonical subtopics, intentionally conservative; source quality stays separate.
 CONCEPTS = {
     "synology": {
-        "synology photos": ("photos", "photo management", "gestion de fotos"),
-        "synology drive": ("synology drive", "synology office"),
+        "synology photos": ("photos para synology",),
+        "synology drive": ("drive para synology",),
         "synology calendar": ("synology calendar", "calendario synology"),
         "container manager": ("container manager", "docker", "contenedores"),
         "dsm": ("dsm", "diskstation manager"),
@@ -119,12 +119,24 @@ RELEASE_EXCLUSIONS = (
     "guía", "cómo", "how to", "trucos", "problema", "problemas", "batería", "battery",
     "seguridad", "security", "vulnerabilidad", "vulnerability", "fallo", "parche", "corrige", "fixes", "cve",
 )
+APPLE_STABLE_RELEASE = re.compile(r"(?:iOS|macOS) \d+(?:\.\d+){1,2} \(\d{2}[A-Z]\d+\)", re.IGNORECASE)
 APPLE_SUBJECTS = ("apple", "iphone", "ipad", "mac", "macbook", "imac", "ios", "ipados", "macos",
                   "carplay", "safari", "airpods", "siri", "icloud", "app store")
 APPLE_GUIDANCE = ("trucos", "configurar", "solucionar", "se arreglan", "how to fix", "troubleshoot",
                   "troubleshooting", "workaround", "permission warnings", "avisos de permisos")
 APPLE_SPECULATION = ("expected for", "is expected to", "per report", "report suggests", "se espera que apple",
-                     "podría llegar")
+                     "podría llegar", "rumored", "rumoured", "may have leaked", "may have just leaked",
+                     "supuesta fecha", "filtran la fecha", "filtrada la fecha", "prototipo filtrado")
+APP_USES = (
+    "atajos", "automatización", "automatizar", "organizar", "dictado", "capturas", "editar", "edición",
+    "convertir archivos", "calendario", "notas", "contraseñas", "copias de seguridad", "sincronizar",
+    "privacidad", "radio", "podcast", "productividad", "screen sharing", "shortcuts", "dictation",
+    "screenshots", "password", "file conversion", "calendar", "automation", "productivity",
+)
+SYNOLOGY_SUBJECTS = ("synology", "dsm", "diskstation", "ds224+", "container manager")
+SYNOLOGY_GUIDANCE = ("configura", "configurar", "sincroniza", "sincronizar", "restaurar", "recuperar",
+                    "compartir", "copia automática", "copias de seguridad", "solucionas", "solucionar",
+                    "migrar", "problema de permisos")
 
 
 def normalize(text):
@@ -258,6 +270,9 @@ def _learning_features(topic, title, fallback):
     consumed = set()
     for concept, aliases in CONCEPTS.get(topic, {}).items():
         matching = [alias for alias in (concept, *aliases) if contains(tokens, alias)]
+        if (concept == "synology photos" and contains(tokens, "synology") and contains(tokens, "gestión de fotos")
+                and not any(contains(tokens, service) for service in ("google fotos", "google photos", "amazon photos"))):
+            matching.append("gestión de fotos")
         if matching:
             concepts.append(concept)
             consumed.update(word for alias in matching for word in words(alias))
@@ -574,11 +589,34 @@ def headline_event(title, summary, topic):
     return None
 
 
+def apple_app_review(title, summary):
+    text = title + summary
+    if any(contains(title, term) for term in (
+        "chollo", "oferta", "ofertas", "descuento", "sorteo", "patrocinado", "sponsor", "sponsored",
+        "black friday", "beta", "feliz año", "fondo de pantalla", "fondo navideño",
+    )):
+        return False
+    return (any(contains(text, term) for term in ("iphone", "ios", "mac", "macos", "macbook"))
+            and any(contains(text, term) for term in ("app", "apps", "aplicación", "aplicaciones"))
+            and any(contains(title, term) for term in (*APP_USES, "mejores apps", "mejores aplicaciones",
+                                                     "favorite indie apps", "best apps")))
+
+
 def rank(article, source, config, learned, now):
     title = f" {' '.join(words(article['title']))} "
     summary = f" {' '.join(words(article['summary']))} "
     text = title + summary.lstrip()
     if source.get("apple_focus") and not any(contains(title, term) for term in APPLE_SUBJECTS):
+        return None
+    apple_release = source.get("apple_releases") and APPLE_STABLE_RELEASE.fullmatch(article["title"])
+    if source.get("apple_releases") and not apple_release:
+        return None
+    app_review = source.get("apple_apps") and apple_app_review(title, summary)
+    if source.get("apple_apps") and not app_review:
+        return None
+    synology_headline = "synology" in source["topics"] and any(contains(title, term) for term in SYNOLOGY_SUBJECTS)
+    synology_guide = synology_headline and any(contains(title, term) for term in SYNOLOGY_GUIDANCE)
+    if source.get("synology_focus") == "guide" and not synology_guide:
         return None
     focused_bitcoin = source.get("bitcoin_focus") and any(
         contains(title, term) for term in ("bitcoin", "btc", "lightning network")
@@ -617,6 +655,10 @@ def rank(article, source, config, learned, now):
     topic_scores = []
     for key in source["topics"]:
         topic = config["topics"][key]
+        needs_custom_match = key == "synology" and source.get("synology_focus") == "product" and not synology_headline
+        keywords = topic["keywords"]
+        if needs_custom_match:
+            keywords = [word for word in keywords if normalized_phrase(word) not in default_topic_terms(key)]
         if key == "nuclear" and not (iaea_reason or nuclear_milestone(title)):
             continue
         if key == "tax" and source.get("tax_filter") and not any(
@@ -625,11 +667,11 @@ def rank(article, source, config, learned, now):
         if any(contains(text, word) for word in topic["excluded"]):
             continue
         aliases = dict(topic.get("aliases", {}))
-        for keyword in topic["keywords"]:
+        for keyword in keywords:
             canonical = " ".join(words(keyword))
             if canonical in CONCEPTS.get(key, {}):
                 aliases[keyword.casefold()] = [*aliases.get(keyword.casefold(), ()), *CONCEPTS[key][canonical]]
-        match, headline, hits = topic_matches(topic["keywords"], title, summary, aliases)
+        match, headline, hits = topic_matches(keywords, title, summary, aliases)
         if focused_bitcoin and key == "bitcoin" and not hits and contains(title, "btc"):
             match, headline, hits = 16, True, ["BTC"]
         trial = None
@@ -637,11 +679,13 @@ def rank(article, source, config, learned, now):
             match, headline = max(17, match), True
         elif macro_reason and key == "tax":
             match, headline = max(22, match), True
+        elif app_review and key == "apple" and hits:
+            match, headline = max(22, match), True
         elif not headline:
             trial = next((feature for feature in trial_terms.get(key, ()) if contains(title, feature)), None)
             if trial:
                 match, headline, hits = 16, True, [trial]
-        if headline or hits:
+        if headline or (hits and not needs_custom_match):
             topic_scores.append((match, headline, key, hits, trial))
     if not topic_scores:
         return None
@@ -671,18 +715,26 @@ def rank(article, source, config, learned, now):
     if topic == "apple" and not official:
         rumor = rumor or any(contains(title, phrase) for phrase in APPLE_SPECULATION)
     apple_guide = topic == "apple" and headline and any(contains(title, phrase) for phrase in APPLE_GUIDANCE)
-    event = macro_reason or headline_event(title, summary, topic)
+    synology_guide = topic == "synology" and synology_guide
+    if apple_release:
+        event = "Versión estable publicada"
+    elif app_review:
+        event = "Aplicación con un uso práctico"
+    elif source.get("synology_package"):
+        event = "Notas oficiales del paquete para DS224+"
+    else:
+        event = macro_reason or headline_event(title, summary, topic)
     watching = event is not None and any(
         contains(title, entity) for entity in config["topics"][topic].get("watchlist", ())
     )
     impact_terms = IMPACT_TERMS + TOPIC_IMPACT[topic]
     if iaea_reason or event:
         impact = 30
-    elif hardware_coverage or apple_guide or any(contains(title, word) for word in impact_terms):
+    elif hardware_coverage or apple_guide or synology_guide or any(contains(title, word) for word in impact_terms):
         impact = 18
     else:
         impact = 9 if any(contains(summary, word) for word in impact_terms) else 0
-    actionable = apple_guide or any(contains(text, word) for word in (
+    actionable = apple_guide or app_review or synology_guide or any(contains(text, word) for word in (
         "guía", "tutorial", "cómo", "how to", "requisitos", "deducciones",
         "paso a paso", "documentación", "compatible", "solución", "configuración"))
     actionable = actionable or (event is not None and any(contains(title, word) for word in (
@@ -746,7 +798,8 @@ def software_release(title):
     if len(matches) != 1:
         return versions, False
     match, = matches
-    announces = RELEASE_BEFORE.search(normalized[:match.start()]) or RELEASE_AFTER.match(normalized[match.end():])
+    announces = (APPLE_STABLE_RELEASE.fullmatch(title) or RELEASE_BEFORE.search(normalized[:match.start()])
+                 or RELEASE_AFTER.match(normalized[match.end():]))
     tokens = normalized_phrase(title)
     return versions, bool(announces and not any(contains(tokens, word) for word in RELEASE_EXCLUSIONS))
 

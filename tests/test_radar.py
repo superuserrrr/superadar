@@ -17,9 +17,9 @@ from defusedxml.common import DefusedXmlException
 
 from advisories import security_notices
 from app import create_app
-from engine import (SOURCES, Store, cleanup, date_of_edition, edition_candidates, feedback, ingest,
+from engine import (SOURCES, Store, cleanup, date_of_edition, edition_candidates, feedback, ingest, learning_features,
                     learning_timeline, preferences, rank, save_edition, scheduler, select, settings, similar)
-from feeds import PublisherRedirects, canonical_url, plain_text, read_entries
+from feeds import PublisherRedirects, canonical_url, plain_text, read_entries, read_synology_releases
 from market import BITCOIN, STOCKS, recent_change, scan_market
 
 
@@ -68,6 +68,73 @@ class EditorialTests(unittest.TestCase):
                         self.assertIsNotNone(result)
                         self.assertEqual(result["topic"], case["topic"])
                     self.assertEqual(bool(result and result["score"] >= config["threshold"]), case["publish"])
+
+    def test_official_apple_channel_matches_stable_editions_only(self):
+        source = SOURCES["apple-releases"]
+        entry = dict(summary="View downloads", published=self.now, full_text=False)
+        with self.store.connect() as db:
+            config, learned = settings(db), preferences(db, self.now)
+            for title in ("iOS 27.3.1 (24C101)", "macOS 27.3.1 (26C91)"):
+                result = rank(dict(entry, title=title), source, config, learned, self.now)
+                self.assertGreaterEqual(result["score"], config["threshold"])
+                self.assertIn("Versión estable publicada", result["reason"])
+            for title in ("iOS 27.4 beta 1 v2 (24D5036l)", "macOS 27.4 RC (26D91)", "tvOS 27.3.1 (24K330)"):
+                self.assertIsNone(rank(dict(entry, title=title), source, config, learned, self.now))
+            self.assertTrue(similar({"title": "iOS 27.3.1 (24C101)"}, {"title": "Apple lanza iOS 27.3.1"}))
+            leaked = rank(dict(entry, title="Filtran la supuesta fecha de lanzamiento del iPhone 18"),
+                          SOURCES["macrumors"], config, learned, self.now)
+            self.assertEqual(leaked["kind"], "Rumor")
+
+    def test_app_channels_prioritize_reviews_and_recommendations_with_utility(self):
+        entry = dict(published=self.now, full_text=True)
+        with self.store.connect() as db:
+            config, learned = settings(db), preferences(db, self.now)
+            cases = (
+                ("applesfera", "Onda lleva la radio gratis al iPhone", "Una aplicación de radio para iPhone", True),
+                ("applesfera-apps-mac", "Una app para ordenar automáticamente las capturas en Mac", "", True),
+                ("macstories-reviews", "Tripod Is the Best New Podcast App I’ve Tried", "Tripod for iPhone offers a queue", True),
+                ("applesfera", "Esto cambia en X cuando refrescas la app", "La red social en iPhone", False),
+                ("macstories-reviews", "Best Apps for iPhone [Sponsor]", "A sponsored list for iOS", False),
+                ("applesfera-apps-mac", "Oferta en una app para automatizar el Mac", "", False),
+            )
+            for source, title, summary, accepted in cases:
+                with self.subTest(source=source, title=title):
+                    result = rank(dict(entry, title=title, summary=summary), SOURCES[source], config, learned, self.now)
+                    self.assertEqual(bool(result), accepted)
+                    if accepted:
+                        self.assertGreaterEqual(result["score"], config["threshold"])
+                        self.assertIn("Aplicación con un uso práctico", result["reason"])
+
+    def test_synology_package_import_checks_versions_and_sanitizes_notes(self):
+        source = SOURCES["synology-photos"]
+        versions = [
+            dict(version="1.9.4-10932", publish_date="2026-12-29", beta=True, content="Preview"),
+            dict(version="1.9.3-10931", publish_date="2026-12-28", content="This update was recalled."),
+            dict(version="1.9.2-10930", publish_date="2026-12-27", content="<p>Fixed shared albums.</p><script>hidden</script>"),
+            dict(version="1.9.1-10928", publish_date="2026-12-12", content="Previous release"),
+        ]
+        payload = dict(identify="SynologyPhotos", type="Package",
+                       info=dict(versions={"DSM": {"7_x_series": versions}}))
+        release, = read_synology_releases(json.dumps(payload), source)
+        self.assertEqual(release["body"], "Fixed shared albums.")
+        self.assertEqual(release["title"], "Synology Photos 1.9.2-10930")
+        self.assertTrue(release["url"].endswith("#ver_10930"))
+        versions.pop(2)
+        older, = read_synology_releases(json.dumps(payload), source)
+        self.assertNotEqual(release["url"], older["url"])
+
+    def test_synology_guides_require_a_product_or_a_specific_learned_interest(self):
+        entry = dict(published=self.now, full_text=False, summary="")
+        with self.store.connect() as db:
+            config, learned = settings(db), preferences(db, self.now)
+            generic = dict(entry, title="Cómo guardar fotos en Google Photos desde un NAS cualquiera")
+            self.assertIsNone(rank(generic, SOURCES["naseros"], config, learned, self.now))
+            actual = dict(entry, title="Configura Synology Photos para organizar tu fototeca")
+            guide = rank(actual, SOURCES["redeszone-synology"], config, learned, self.now)
+            self.assertGreaterEqual(guide["score"], config["threshold"])
+            self.assertIn("synology photos", learning_features("synology", actual["title"]))
+            mixed = learning_features("synology", "Sincronizar un NAS Synology con Google Drive o Google Photos")
+            self.assertFalse({"synology photos", "synology drive"}.intersection(mixed))
 
     def test_macroeconomy_requires_a_national_publication_or_decision(self):
         summary = "El Índice de Precios de Consumo (IPC) recortó su tasa interanual, según los datos avanzados por el INE."

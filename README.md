@@ -15,7 +15,7 @@ Compose crea el volumen `radar-data`. Para actualizar, conserva el proyecto y vu
 
 ### Actualizar con una imagen importada
 
-El TAR de SuperRadar 0.1.10 incluye todas las capas y el modelo de traducción local. Puedes importarlo en una instalación nueva o en un proyecto existente. [Descarga para Synology](https://github.com/superuserrrr/superadar/releases/tag/v0.1.10)
+El TAR de SuperRadar 0.1.11 incluye todas las capas y el modelo de traducción local. Puedes importarlo en una instalación nueva o en un proyecto existente. [Descarga para Synology](https://github.com/superuserrrr/superadar/releases/tag/v0.1.11)
 
 1. Importa el archivo de imagen en **Container Manager → Imagen → Añadir desde archivo**.
 2. En el YAML de tu proyecto existente, sustituye el bloque `build:` por `image: superradar:<versión>`, usando la etiqueta importada. Conserva el nombre del proyecto, la configuración de red y el volumen `radar-data:/app/data`.
@@ -53,6 +53,10 @@ BeInCrypto en Español entra en Bitcoin con el mismo filtro que Bitfinanzas, Cri
 - El catálogo lee RSS y Atom, incluidas las publicaciones del canal oficial de OpenAI en YouTube. Se pueden añadir otros canales editando `config/sources.json` con su identificador de canal. Esta conexión usa feeds públicos gratuitos y enlaces directos a los vídeos.
 - Las suscripciones de la cuenta de YouTube requieren autorización de Google. El catálogo añade canales temáticos de iPhone, Mac y MacBook y prioriza cobertura de lanzamientos, análisis, rendimiento y soporte.
 - iPadizate se consulta a través de la sección de tecnología de El Nacional, con un filtro específico para Apple. El antiguo dominio de Macworld España redirige a la edición internacional, que se traduce en el NAS.
+- En **iOS y macOS**, el canal oficial de versiones de Apple aporta lanzamientos estables para iPhone y Mac. Las betas y candidatos a versión final quedan fuera de ese canal. [Apple Developer · Versiones](https://developer.apple.com/news/releases/rss/releases.rss)
+- Las secciones de apps de Applesfera y las reseñas de MacStories aportan análisis y recomendaciones de aplicaciones. El filtro pide un uso concreto o una selección editorial para iPhone o Mac y excluye promociones. Las reseñas de MacStories se traducen en el NAS. [Apps para iPhone](https://www.applesfera.com/categoria/aplicaciones-ios/rss2.xml) · [Apps para Mac](https://www.applesfera.com/categoria/aplicaciones-os-x-1/rss2.xml) · [MacStories](https://www.macstories.net/category/reviews/feed/)
+- En **Synology**, las notas oficiales de Photos y Drive Server consultan el DS224+ en la serie DSM 7 y enlazan directamente a cada versión. Se considera la última versión estable de cada paquete con su fecha de publicación original. El texto se traduce localmente. [Synology Photos](https://www.synology.com/es-es/releaseNote/SynologyPhotos?model=DS224%2B&os=DSM&version=7_x_series) · [Synology Drive Server](https://www.synology.com/es-es/releaseNote/SynologyDrive?model=DS224%2B&os=DSM&version=7_x_series)
+- RedesZone aporta guías prácticas en castellano cuando el titular identifica Synology o DSM y una operación como sincronizar, restaurar o configurar. [RedesZone](https://www.redeszone.net/feed/noticias/redes/)
 
 ### Aprendizaje adaptativo
 
